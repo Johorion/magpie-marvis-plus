@@ -1,0 +1,383 @@
+// auth.loader: intercepts outgoing Marvis model-gateway requests.
+// Per request: normalize body, sign a fresh uskey via llmHeaders, merge headers case-insensitively,
+// map upstream failures, rewrite echoed model names, and always return the response unread so
+// streaming is preserved.
+
+import {
+  BASE_V1,
+  DEFAULT_MODEL,
+  DISPLAY_BY_SLOT,
+  canonicalModelId,
+  isUnavailableModel,
+} from "../marvis/catalog.mjs"
+import { llmHeaders } from "../marvis/protocol.mjs"
+import { createRequestGate, RiskCooldownError, retryAfterMsOf } from "../marvis/request-gate.mjs"
+import { releaseOnEnd } from "../pipeline/sse.mjs"
+import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
+import { normalizeTools } from "../pipeline/tool-schema.mjs"
+import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
+import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
+import {
+  classifyUpstreamError,
+  errorResponse,
+  signInExpiredResponse,
+  modelUnavailableResponse,
+  CONTENT_FILTER_HINT,
+  RISK_BLOCK_HINT,
+} from "../pipeline/error-map.mjs"
+import { redactText } from "../infra/redact.mjs"
+
+const COMPLETION_PATH = /\/(?:chat\/completions|messages|responses)\b(?!\/)/
+const BODY_DEPENDENT_HEADERS = new Set(["content-length", "content-encoding"])
+
+/** Raised when llmHeaders cannot build the request headers (e.g. missing native signing). */
+class HeaderUnavailable extends Error {}
+/** 429 while the shared cooldown is armed; the gateway can back off instead of hammering upstream. */
+function cooldownResponse(remainingMs) {
+  const seconds = Math.max(1, Math.ceil(remainingMs / 1000))
+  return errorResponse(
+    429,
+    "risk_blocked",
+    `本机风控冷却中：暂停向 Marvis 发送请求 ${seconds} 秒。` +
+      "多账号共享同一设备 / 出口，冷却结束前所有账号的请求都会在本地拦截（不发上游），" +
+      "立刻重试或切换账号不会绕过限制，反而可能延长风控。\n" +
+      RISK_BLOCK_HINT,
+    { "Retry-After": String(seconds) },
+  )
+}
+
+function hasModelId(value) {
+  return value != null && String(value) !== ""
+}
+
+/** Extract the credentials the model gateway expects from the stored auth object. */
+function credsOf(auth) {
+  const meta = auth?.metadata ?? {}
+  return {
+    openid: String(meta.openid ?? auth?.uid ?? ""),
+    accessToken: String(auth?.access ?? auth?.key ?? ""),
+    guid: String(meta.guid ?? ""),
+    loginType: String(meta.loginType ?? "1"),
+  }
+}
+
+/** Upstream may send SSE under text/plain; normalize the content type only for SSE-shaped responses. */
+function normalizeStreaming(res, wantsStream) {
+  const ct = res.headers.get("content-type") ?? ""
+  const looksSse =
+    /event-stream/i.test(ct) ||
+    (wantsStream && !/json/i.test(ct) && (!ct || /text\/plain/i.test(ct)))
+  if (res.body && looksSse && !/event-stream/i.test(ct)) {
+    const headers = new Headers(res.headers)
+    headers.set("content-type", "text/event-stream; charset=utf-8")
+    return new Response(res.body, { status: res.status, headers })
+  }
+  return res
+}
+
+/** Merge caller headers under our fresh auth headers without duplicating names (e.g. UA). */
+function mergeHeaders(ours, incoming, payloadChanged) {
+  const oursLower = new Set(Object.keys(ours).map((key) => key.toLowerCase()))
+  const merged = {}
+  if (incoming && typeof incoming.forEach === "function" && !Array.isArray(incoming)) {
+    incoming.forEach((value, key) => {
+      if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+    })
+  } else if (Array.isArray(incoming)) {
+    for (const [key, value] of incoming) {
+      if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+    }
+  } else {
+    for (const [key, value] of Object.entries(incoming ?? {})) {
+      if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+    }
+  }
+  Object.assign(merged, ours)
+  if (payloadChanged) {
+    for (const key of Object.keys(merged)) {
+      if (BODY_DEPENDENT_HEADERS.has(key.toLowerCase())) delete merged[key]
+    }
+  }
+  return merged
+}
+
+/** Two active accounts at two requests each: the shared lane allows four requests in flight. */
+const SHARED_MAX_IN_FLIGHT = 4
+
+export function loaderHook(input, options = {}, deps = {}) {
+  // One gate for every account: risk blocks are device-wide, so all accounts share one lane.
+  const requestGate =
+    deps.requestGate ??
+    createRequestGate(process.env.MARVIS_MAX_IN_FLIGHT ? {} : { maxInFlight: SHARED_MAX_IN_FLIGHT })
+  // Gates without the newer helpers (tests, older hosts) keep the old request-spacing meaning.
+  const slotOf = typeof requestGate.acquire === "function" ? requestGate.acquire.bind(requestGate) : null
+  /**
+   * Requests already in flight when a risk code arrives each see the code. The first one arms the
+   * lane and cuts its slots; the rest belong to the same wave, so they only keep the window open
+   * instead of doubling the wait from 60 seconds straight toward the ten-minute cap.
+   */
+  const applyRisk = (retryAfterMs) => {
+    if (requestGate.riskRemaining() > 0 && typeof requestGate.noteBurst === "function") {
+      return requestGate.noteBurst(undefined, retryAfterMs)
+    }
+    return requestGate.noteRisk(undefined, retryAfterMs)
+  }
+  return async (getAuth) => {
+    const auth = await getAuth()
+    const creds = credsOf(auth)
+    if (!creds.accessToken || !creds.openid) {
+      return {}
+    }
+    return {
+      baseURL: BASE_V1,
+      apiKey: "placeholder",
+      fetch: async (target, init) => {
+        const firstLine = firstLineOption(input, options)
+        const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
+
+        // Non-completion requests pass through untouched; upstream has no /models endpoint.
+        if (!COMPLETION_PATH.test(url)) {
+          return fetch(target, init)
+        }
+
+        // While the shared cooldown is armed nothing is sent upstream from any account.
+        const initialCooldown = requestGate.riskRemaining()
+        if (initialCooldown > 0) return cooldownResponse(initialCooldown)
+
+        let slot = null
+        /** Finish a request: an error answer gives its slot back; a 200 keeps it until its body ends. */
+        const finish = (res, { keep = false } = {}) => {
+          if (!slot) return res
+          const current = slot
+          slot = null
+          if (!keep || !res?.body) {
+            current.release()
+            return res
+          }
+          // Length keeps an untouched body as it was; a streamed answer is chunked anyway.
+          const headers = new Headers(res.headers)
+          headers.delete("content-encoding")
+          return new Response(
+            releaseOnEnd(res.body, (broken) => {
+              current.release()
+              if (broken) requestGate.noteActivity?.()
+            }),
+            { status: res.status, statusText: res.statusText, headers },
+          )
+        }
+        // Every upstream attempt signs a fresh one-shot uskey.
+        const callUpstream = async (payload) => {
+          if (slotOf) {
+            slot = await slotOf()
+          } else {
+            const remaining = requestGate.riskRemaining()
+            if (remaining > 0) throw new RiskCooldownError(remaining)
+            await requestGate.acquire()
+            const afterWait = requestGate.riskRemaining()
+            if (afterWait > 0) throw new RiskCooldownError(afterWait)
+          }
+          try {
+            let headers
+            try {
+              let model = DEFAULT_MODEL
+              try {
+                const parsed = JSON.parse(payload)
+                model = String(parsed?.model ?? DEFAULT_MODEL)
+              } catch {
+                /* non-JSON payload signs with the default slot */
+              }
+              headers = await llmHeaders(creds, { scene: "agent_chat", agentTag: "main", model })
+            } catch (err) {
+              throw new HeaderUnavailable(redactText(err?.message ?? String(err)))
+            }
+            // Re-check after minting: another request may have hit a risk block while the uskey was
+            // being signed. Do not let a queued request slip upstream during the cooldown window.
+            const afterMint = requestGate.riskRemaining()
+            if (afterMint > 0) throw new RiskCooldownError(afterMint)
+            const merged = mergeHeaders(headers, init?.headers, payload !== init?.body)
+            return await fetch(url, { ...init, body: payload, headers: merged })
+          } catch (err) {
+            // No response came back, so the slot must not stay taken by an aborted attempt.
+            const current = slot
+            slot = null
+            current?.release()
+            throw err
+          }
+        }
+
+        const riskBlockedResponse = (text, retryAfterMs = 0) => {
+          const cooldownMs = applyRisk(retryAfterMs)
+          const seconds = Math.max(1, Math.ceil(cooldownMs / 1000))
+          return errorResponse(
+            503,
+            "risk_blocked",
+            `${RISK_BLOCK_HINT}\n原始返回：${redactText(text.slice(0, 300))}\n` +
+              `本机已开启 ${seconds} 秒风控冷却：期间所有账号的 Marvis 请求都会暂停，` +
+              "避免重试风暴扩大限制；放在一边等它自己恢复好过立刻重试。",
+            { "Retry-After": String(seconds) },
+          )
+        }
+
+        /** Classify an error response without consuming the original stream twice. */
+        const classifyErrorResponse = async (res) => {
+          let text = ""
+          try {
+            text = await res.clone().text()
+          } catch {
+            /* fall back to status-only classification */
+          }
+          return { text, kind: classifyUpstreamError(res.status, text) }
+        }
+
+        let requestedModel = null
+        let wantsStream = false
+
+        // 403 fallback: replace the system first line with the configured text and retry once.
+        const retryWithFallbackFirstLine = async (json) => {
+          const next = withFirstLineInBody(json, firstLine.text)
+          if (next === json) return null
+          let retry
+          try {
+            retry = await callUpstream(JSON.stringify(next))
+          } catch (err) {
+            if (err instanceof RiskCooldownError) throw err
+            return null
+          }
+          if (retry.ok) {
+            requestGate.noteSuccess()
+            // The retry's response replaces the 403 and owns the slot until its body ends.
+            const replaced = await rewriteServedModelResponse(retry, requestedModel, wantsStream)
+            return normalizeStreaming(finish(replaced, { keep: true }), wantsStream)
+          }
+          // A retry that gets blocked must not be reported as a content-filter failure: that would
+          // hide the risk signal and leave the lane's cooldown unarmed.
+          const { text, kind } = await classifyErrorResponse(retry)
+          if (kind === "risk_blocked") {
+            return finish(riskBlockedResponse(text, retryAfterMsOf(retry.headers.get("retry-after"))))
+          }
+          if (kind === "auth_expired") return finish(signInExpiredResponse())
+          // Not a content filter after all: give the slot back and answer with the first response.
+          finish(null)
+          return null
+        }
+
+        let body = init?.body
+        let requestJson = null
+        let unavailableModel = null
+        if (typeof body === "string") {
+          let json = null
+          try {
+            json = JSON.parse(body)
+          } catch {
+            /* non-JSON body is forwarded as-is */
+          }
+          if (json && typeof json === "object") {
+            requestJson = json
+            let changed = false
+            wantsStream = json.stream === true
+            const rawModel = typeof json.model === "string" && json.model.trim() !== "" ? json.model : null
+            const canonical = canonicalModelId(json.model)
+            const displayModel = Object.prototype.hasOwnProperty.call(DISPLAY_BY_SLOT, canonical)
+              ? DISPLAY_BY_SLOT[canonical]
+              : null
+            requestedModel = displayModel ?? rawModel ?? (canonical || DEFAULT_MODEL)
+            if (canonical !== json.model) {
+              json.model = canonical
+              changed = true
+            }
+            if (hasModelId(json.model) && isUnavailableModel(json.model)) {
+              unavailableModel = String(json.model)
+            }
+            if (unavailableModel === null) {
+              const tools = normalizeTools(json.tools)
+              if (tools !== json.tools) {
+                json.tools = tools
+                changed = true
+              }
+              try {
+                const messages = await normalizeMessages(json.messages)
+                if (messages !== json.messages) {
+                  json.messages = messages
+                  changed = true
+                }
+              } catch (err) {
+                if (err instanceof InvalidImageError) {
+                  return errorResponse(400, "invalid_image", `图片输入无效：${err.message}`)
+                }
+                throw err
+              }
+              if (firstLine.mode === "always") {
+                const forced = withFirstLineInBody(json, firstLine.text)
+                if (forced !== json) {
+                  json = forced
+                  changed = true
+                }
+              }
+            }
+            if (changed) body = JSON.stringify(json)
+          }
+        }
+
+        if (unavailableModel !== null) {
+          return modelUnavailableResponse(unavailableModel, DISPLAY_BY_SLOT[DEFAULT_MODEL] ?? DEFAULT_MODEL)
+        }
+
+        let response
+        try {
+          response = await callUpstream(body)
+        } catch (err) {
+          if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
+          if (err instanceof HeaderUnavailable) {
+            return errorResponse(503, "header_unavailable", `请求头构造失败：${err.message}`)
+          }
+          return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${redactText(err?.message ?? err)}`)
+        }
+
+        if (response.ok) {
+          requestGate.noteSuccess()
+          // The slot stays taken until the response body ends: one streaming answer is one request.
+          const rewritten = await rewriteServedModelResponse(response, requestedModel, wantsStream)
+          return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
+        }
+
+        // Error path only: read the error body to classify it; successful bodies are never read here.
+        const { text, kind } = await classifyErrorResponse(response)
+
+        switch (kind) {
+          case "auth_expired":
+            return finish(signInExpiredResponse())
+          case "risk_blocked":
+            return finish(riskBlockedResponse(text, retryAfterMsOf(response.headers.get("retry-after"))))
+          case "model_unavailable":
+            return finish(
+              errorResponse(404, "model_unavailable", `该模型在当前账号不可用：${redactText(text.slice(0, 300))}`),
+            )
+          case "content_filtered": {
+            if (firstLine.mode === "blocked" && requestJson && firstLineInBody(requestJson) !== firstLine.text) {
+              // The first response is replaced by the retry; let its slot go before a new attempt.
+              finish(null)
+              try {
+                const retried = await retryWithFallbackFirstLine(requestJson)
+                if (retried) return retried
+              } catch (err) {
+                finish(null)
+                if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
+                throw err
+              }
+            }
+            return finish(errorResponse(403, "content_filtered", CONTENT_FILTER_HINT))
+          }
+          default: {
+            // The error body was decoded above; strip original body-coding headers before returning plain text.
+            const headers = new Headers(response.headers)
+            headers.delete("content-length")
+            headers.delete("content-encoding")
+            return finish(new Response(text || null, { status: response.status, headers }))
+          }
+        }
+      },
+    }
+  }
+}
+
+export { DEFAULT_MODEL, credsOf }

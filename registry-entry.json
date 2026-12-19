@@ -1,11 +1,11 @@
 {
-  "package": "@johorion/magpie-marvis",
+  "package": "magpie-marvis-plus",
   "name": "腾讯 Marvis TENCENT",
   "providers": [
     "marvis"
   ],
   "summary": {
-    "en": "The models behind Tencent Marvis — DeepSeek V4.1 Flash / V4 Flash / V3.2, Hy3, Hy4 and HY-Vision 2.0, Qwen and the server-side auto-routing slots — reached with a QQ or WeChat sign-in and no API key.",
-    "zh": "腾讯 Marvis 网关后的模型（DeepSeek V4.1 Flash / V4 Flash / V3.2、Hy3、Hy4 与 HY-Vision 2.0、Qwen，以及服务端自动路由槽位），用 QQ 或微信登录态直连，无需 API key。"
+    "en": "Tencent Marvis provider plugin Plus: DeepSeek V4.1 Flash 1214, HY4-Flash and Qwen 3.8 27B with five local sign-in methods, native or remote uskey signing for Windows and NAS/Linux, adaptive concurrency and 4100404 risk cooldown.",
+    "zh": "腾讯 Marvis 供应商插件 Plus 版：DeepSeek V4.1 Flash 1214、HY4-Flash、Qwen 3.8 27B；保留 QQ / 微信登录、从本机导入、粘贴回调地址等五种登录方式，支持 Windows 本机签票与 NAS / Linux 远程 uskey 签票，带自适应并发与 4100404 风控冷却。"
   }
 }

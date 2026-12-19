@@ -1,23 +1,13 @@
-// QQ / 微信 昵称与头像
+// QQ / WeChat nickname and avatar lookup.
 //
-// ⚠ 实测（2026-11-06）：
-//   · GET `/marvis_client/marvis_get_user_info` + 三个 Ual-Access-* 头 → WAF **403**
-//   · GET + Cookie / MarvisExt → 仍 403
-//   · **签名 POST**（`Ual-Access-Businessid` + timestamp/nonce/signature，body 带 userInfo）
-//     → `200 {"ret":0,"nick_name":"示例昵称","head_img_url":"..."}`
-//
-// 所以走 Marvis 渲染层的 `fetchWxappUserInfoApi` 同款形状：businessHeaders 的签名，
-// 但**不带** `Ual-Access-Access-Token` 那套（带了反而 500），身份只放在 body 的 userInfo 里。
-//
-// 拿不到就返回 null —— 绝不编造账号名。QQ 号是拿不到的：Marvis 只用 openid，
-// QQ 号不在任何返回字段里。
+// Upstream requires a signed POST to /marvis_client/marvis_get_user_info with a userInfo body.
+// Failures return null; never invent an account name.
 
+import { BASE, BUSINESS_ID } from "./catalog.mjs"
 import { ualSignature } from "./protocol.mjs"
-import { BASE, BUSINESS_ID } from "../context.mjs"
 
 const USER_INFO_URL = `${BASE}/marvis_client/marvis_get_user_info`
 
-/** `1` / `2` / `QC` / `WX` → 接口 body 里的 `loginType` */
 function rawLoginType(v) {
   const s = String(v ?? "").toUpperCase()
   if (s === "2" || s === "WX" || s === "WXAPP") return "WX"
@@ -32,32 +22,19 @@ function safeDecode(s) {
   }
 }
 
-/** `1` / `QC` → QQ；`2` / `WX` → 微信 */
+/** "1"/"QC" -> QQ; "2"/"WX" -> 微信. */
 export function platformLabel(loginType) {
   const s = String(loginType ?? "").toUpperCase()
   return s === "2" || s === "WX" || s === "WXAPP" ? "微信" : "QQ"
 }
 
-/**
- * 卡片上显示的账号名：`QQ·昵称` / `微信·昵称`。
- * 没有昵称就返回空串 —— 宿主会回退显示供应商名，不编造。
- *
- * @param {unknown} nickname
- * @param {unknown} loginType
- * @returns {string}
- */
+/** Card label: QQ·nickname / 微信·nickname, or empty string without a nickname. */
 export function accountLabel(nickname, loginType) {
   const name = String(nickname ?? "").trim()
   return name ? `${platformLabel(loginType)}·${name}` : ""
 }
 
-/**
- * 取当前账号的昵称和头像。
- *
- * @param {{ openid?: string, accessToken?: string, refreshToken?: string, guid?: string, loginType?: string }} acct
- * @param {{ loginType?: string, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ nickname?: string, avatar?: string } | null>}
- */
+/** Fetch the current account nickname and avatar; returns null on any failure. */
 export async function fetchUserProfile(acct, opts = {}) {
   const openid = String(acct?.openid ?? "")
   const accessToken = String(acct?.accessToken ?? "")

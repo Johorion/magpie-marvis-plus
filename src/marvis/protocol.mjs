@@ -1,68 +1,101 @@
-// Marvis 上游协议 —— 请求头与签名
+// Marvis upstream wire protocol: request headers and signing.
 //
-// 两个上游，两套鉴权，**不能混**：
-//   /v1/chat/completions  模型网关 → 只要 Ual-Access-Openid/Access-Token/Login-Type/Guid
-//                                       + Ual-Access-MarvisExt（uskey 指纹）。**不要**签名。
-//   /v3/*                 业务接口 → 要 md5(query + timestamp + accessKey + nonce) 签名。
+// Two upstream surfaces with two different auth schemes:
+//   /v1/chat/completions  model gateway: Ual-Access-* identity headers + MarvisExt (uskey).
+//                         No UAL signature headers here.
+//   /v3/*                 business APIs: md5(query + timestamp + accessKey + nonce).
 //
-// 把签名头加到模型网关上是**错**的：会从 403 风控变成 401 登录态过期（实测）。
-//
-// ⚠ 模型网关的 UA 必须是 `AsyncOpenAI/Python 2.32.0`（Marvis agent 自己的）。
-//   换成浏览器 UA 或 magpie 自己的 UA 都会被风控拦（4100404）。
+// Model gateway UA must be the Marvis agent UA (CLIENT); other UAs are blocked by risk control.
 
 import { createHash, randomUUID } from "node:crypto"
-import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
-import { uskeyOf, qimei36 } from "./fingerprint.mjs"
+import { ACCESS_KEY, BASE, BROWSER_UA, BUSINESS_ID, CLIENT } from "./catalog.mjs"
+import { qimei36, uskeyOf } from "./fingerprint.mjs"
+import { mintAvailable, mintError, mintUskey } from "./uskey.mjs"
 
-/**
- * 模型网关要求的 `Ual-Access-MarvisExt` 值。
- *
- * 字段来源（照抄 Marvis agent 的 `build_llm_auth_headers`）：
- *   qimei36 / osVersion / guid / uskey（现签）/ nonce（uuid）/ reqScene / taskType / clientVersion / isIoa
- *
- * @param {{ guid: string, clientVersion?: string }} acct
- * @returns {string} 紧凑 JSON（不能有空格，服务端按原文字符串校验）
- */
-export function marvisExt(acct, opts = {}) {
-  // qimei36 要求与设备一致：拿不到真值就整条字段不发，不要用占位值代替。
+/** Build bus_info in the exact field order the signing DLL expects. */
+export function clientBusInfo({
+  agentTag = "main",
+  conversationId = "",
+  responseId = "",
+  scene = "agent_chat",
+  model = "main-auto",
+  nonce,
+  openid,
+} = {}) {
+  return [
+    "marvisAgentTag=" + (agentTag || "main"),
+    "marvisConversationID=" + (conversationId || ""),
+    "marvisResponseID=" + (responseId || ""),
+    "marvisScene=" + (scene || "agent_chat"),
+    "model=" + (model || "main-auto"),
+    "nonce=" + (nonce || randomUUID()),
+    "originOpenID=" + (openid || ""),
+  ].join("&")
+}
+
+/** Compact JSON for Ual-Access-MarvisExt; field order is significant. */
+export function marvisExt(acct, ctx = {}) {
   const qimei = qimei36()
+  const nonce = ctx.nonce ?? randomUUID()
   return JSON.stringify({
     ...(qimei ? { qimei36: qimei } : {}),
     osVersion: "Windows-10-10.0.26200",
     guid: acct.guid ?? "",
-    uskey: uskeyOf(BUSINESS_ID, opts.busInfo ?? ""),
-    nonce: opts.nonce ?? randomUUID(),
+    uskey: ctx.uskey ?? uskeyOf(BUSINESS_ID),
+    nonce,
     reqScene: 1,
     taskType: "user",
-    clientVersion: acct.clientVersion ?? "1.60.3300.765",
+    clientVersion: acct.clientVersion ?? "1.60.3400.795",
     isIoa: false,
   })
 }
 
+function headerUnavailable(detail) {
+  const reason = String(detail || "未探测").trim()
+  return new Error(
+    `无法生成模型请求头：本机 uskey 签名不可用（${reason}）。` +
+      "请检查 native/ 动态库与 native-manifest.json 是否完整。",
+  )
+}
+
 /**
- * 模型网关的完整请求头。
+ * Full model gateway request headers. Each call mints a fresh uskey ticket; when native
+ * signing is unavailable this throws instead of sending a random uskey.
  *
- * @param {{ openid: string, accessToken: string, guid: string, loginType?: string }} acct
- * @param {{ scene?: string, agentTag?: string, conversationId?: string, responseId?: string }} [opts]
- * @returns {Record<string, string>}
+ * @param {{ openid: string, accessToken: string, guid: string, loginType?: string, clientVersion?: string }} acct
+ * @param {{ scene?: string, agentTag?: string, conversationId?: string, responseId?: string, model?: string }} [opts]
+ * @returns {Promise<Record<string, string>>}
  */
-export function llmHeaders(acct, opts = {}) {
-  // ⚠ uskey 是按 busInfo 现签的请求级凭证：busInfo 里的每一项都必须与下面真正发出去的
-  //   Marvis-* 头、以及请求体里的 model 完全一致，否则上游验不过 → 4100404。
-  const agentTag = opts.agentTag ?? "auto_discovery"
-  const scene = opts.scene ?? "preload_summary"
-  const conversationId = opts.conversationId ?? `conv_${randomUUID().replace(/-/g, "")}`
-  const responseId = opts.responseId ?? `resp_${randomUUID().replace(/-/g, "")}`
-  const extNonce = randomUUID()
-  const busInfo =
-    `marvisAgentTag=${agentTag}` +
-    `&marvisConversationID=${conversationId}` +
-    `&marvisResponseID=${responseId}` +
-    `&marvisScene=${scene}` +
-    `&model=${String(opts.model ?? DEFAULT_MODEL)}` +
-    `&nonce=${extNonce}` +
-    `&originOpenID=${encodeURIComponent(String(acct.openid ?? ""))}`
-  const ext = marvisExt(acct, { busInfo, nonce: extNonce })
+export async function llmHeaders(acct, opts = {}) {
+  const conversationId = opts.conversationId ?? "conv_" + randomUUID().replace(/-/g, "")
+  const responseId = opts.responseId ?? "resp_" + randomUUID().replace(/-/g, "")
+  const nonce = randomUUID()
+  const ctx = {
+    agentTag: opts.agentTag ?? "main",
+    conversationId,
+    responseId,
+    scene: opts.scene ?? "agent_chat",
+    model: opts.model ?? "main-auto",
+    nonce,
+  }
+
+  let available = false
+  try {
+    available = await mintAvailable()
+  } catch {
+    available = false
+  }
+  if (!available) throw headerUnavailable(mintError || "本机签票通道未就绪")
+
+  let ticket = ""
+  try {
+    ticket = await mintUskey(clientBusInfo({ ...ctx, openid: acct.openid }), acct)
+  } catch {
+    ticket = ""
+  }
+  if (!ticket) throw headerUnavailable(mintError || "签票返回空")
+
+  const ext = marvisExt(acct, { ...ctx, uskey: ticket })
   return {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -80,41 +113,24 @@ export function llmHeaders(acct, opts = {}) {
     "Ual-Access-Access-Token": acct.accessToken,
     "Ual-Access-Login-Type": acct.loginType ?? "1",
     "Ual-Access-Guid": acct.guid ?? "",
-    "Marvis-AgentTag": agentTag,
-    "Marvis-Conversation-ID": conversationId,
-    "Marvis-Response-ID": responseId,
-    "Marvis-Scene": scene,
-    "Ual-Access-Requestid": responseId,
+    "Marvis-AgentTag": ctx.agentTag,
+    "Marvis-Conversation-ID": ctx.conversationId,
+    "Marvis-Response-ID": ctx.responseId,
+    "Marvis-Scene": ctx.scene,
     "Marvis-Protocol-Version": "1000",
     "X-Device-GUID": acct.guid ?? "",
     "Ual-Access-MarvisExt": ext,
   }
 }
 
-/**
- * `/v3/*` 业务接口的签名。
- *
- * 逆向自 Marvis 主进程：`md5(query + timestamp + accessKey + nonce)`，
- * accessKey 硬编码在渲染层（`fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi`）。
- * 实测重放真实请求返回 200。
- *
- * @param {string} query 签名原文 —— GET 是查询串（不含 `?`），POST 是 JSON body
- * @param {string} timestamp 毫秒时间戳
- * @param {string} nonce 4 位随机数
- * @returns {string} 32 位小写 hex
- */
+/** /v3/* business request signature: md5(query + timestamp + accessKey + nonce). */
 export function ualSignature(query, timestamp, nonce) {
   return createHash("md5").update(query + timestamp + ACCESS_KEY + nonce).digest("hex")
 }
 
-/**
- * `/v3/*` 业务接口的完整请求头。
- *
- * @param {{ openid: string, accessToken: string, guid: string, loginType?: string }} acct
- * @param {{ query: string, method?: string }} opts
- * @returns {Record<string, string>}
- */
-export function businessHeaders(acct, { query, method = "GET" }) {
+/** Full /v3/* business request headers. */
+export function businessHeaders(acct, { query, method = "GET" } = {}) {
+  void method
   const timestamp = String(Date.now())
   const nonce = String(1000 + Math.floor(Math.random() * 9000))
   return {
@@ -129,9 +145,8 @@ export function businessHeaders(acct, { query, method = "GET" }) {
     "Ual-Access-Access-Token": acct.accessToken,
     "Ual-Access-Login-Type": acct.loginType ?? "1",
     "Ual-Access-Openid": acct.openid,
-    ...(method === "POST" ? {} : {}),
   }
 }
 
-/** 模型网关地址 */
+/** Model gateway URL. */
 export const CHAT_URL = `${BASE}/v1/chat/completions`

@@ -1,0 +1,9 @@
+{
+  "generatedFor": "magpie-marvis",
+  "note": "Private vendor SDK binaries are stored in this private repository for one-step installation; verify copies against these hashes and never make the repository public.",
+  "files": {
+    "beacon_sdk.dll": "8B7FFDFE2AD4DBCF27421A293DAD0F9250FCD5912CACDE9A86265192B5E10923",
+    "beacon_wrapper.dll": "70F70A58AEC10A945DA07AD5A02B79C759D1DFA2F5809FEED60AF28E57C6DCB9",
+    "qimei.dll": "B0AD092DBC806A23EE578F863DC3FB99CEFEC4B98A1AAF6D1C6DCA047B257B00"
+  }
+}

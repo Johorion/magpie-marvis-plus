@@ -43,6 +43,21 @@
   background: var(--magpie-hover, rgba(127, 127, 127, 0.14));
 }
 
+.fl-btn:active {
+  transform: translateY(1px);
+}
+
+.fl-btn:focus-visible,
+.fl-form input:focus-visible {
+  outline: 2px solid var(--magpie-accent, #4c8dff);
+  outline-offset: 2px;
+}
+
+.fl-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .fl-primary {
   border-color: var(--magpie-accent, #4c8dff);
   color: var(--magpie-accent, #4c8dff);
@@ -55,14 +70,19 @@
   color: var(--magpie-green, #3ba55d);
 }
 
+.fl-status-dialog {
+  margin: 0;
+}
+
 /* 对话框：点「设置…」才出现，面板本身不占高度 */
 .fl-dialog {
   width: min(520px, calc(100vw - 48px));
   border: 1px solid var(--magpie-line, #3a3a3a);
-  border-radius: 10px;
-  padding: 16px;
-  background: var(--magpie-bg, #1e1e1e);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--magpie-card, var(--magpie-bg, #1e1e1e));
   color: inherit;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.32);
 }
 
 .fl-dialog::backdrop {
@@ -104,9 +124,18 @@
   color: var(--magpie-faint, #777);
 }
 
+.fl-form input:focus {
+  border-color: var(--magpie-accent, #4c8dff);
+}
+
 .fl-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+
+.fl-spacer {
+  flex: 1 1 auto;
 }

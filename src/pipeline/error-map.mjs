@@ -1,0 +1,50 @@
+// Pure error classification and JSON error response helpers for the Marvis loader.
+
+export const AUTH_EXPIRED = /4100403|登录态过期|未登录/
+export const RISK_BLOCK = /4100404|风控拦截/
+export const MODEL_ISSUE =
+  /model.*not (found|exist|allowed|available)|no such model|不支持.*模型|模型.*(不存在|未开通|不可用)|无效模型\s*id|4130001|4100402/i
+export const CONTENT_FILTER_PATTERN = /非法请求|permission_error/i
+
+export const CONTENT_FILTER_HINT =
+  "上游内容过滤拦截（403 非法请求）：system 首句命中了上游的内容指纹（不是密钥或登录问题）。" +
+  "请调整 system 提示词首句（别写 agent 产品名）。若确认首句没有身份词仍被拦，把请求原文带到 QQ 群 451129479。"
+
+export const RISK_BLOCK_HINT =
+  "上游风控拦截：这是 Marvis 按设备指纹 / 出口判的风控（不是登录失效、也不是密钥错）。" +
+  "偶发一次通常是短时风控，冷却后的第一次请求一般能过；如果连续每次都是这句，说明这台机器 / 这个出口被盯上了 —— " +
+  "停几分钟、别并发打，或换个网络出口（换账号没用：同一设备的多个账号会一起被拦）。"
+
+/**
+ * Classify a non-OK upstream response. The caller decides whether to attempt the
+ * one-shot first-line fallback retry before using `content_filtered`.
+ *
+ * @returns {"auth_expired" | "risk_blocked" | "model_unavailable" | "content_filtered" | "passthrough"}
+ */
+export function classifyUpstreamError(status, text) {
+  if (AUTH_EXPIRED.test(text) || status === 401) return "auth_expired"
+  if (RISK_BLOCK.test(text)) return "risk_blocked"
+  if (MODEL_ISSUE.test(text) || status === 404) return "model_unavailable"
+  if (status === 403 && CONTENT_FILTER_PATTERN.test(text)) return "content_filtered"
+  return "passthrough"
+}
+
+export function errorResponse(status, code, message, headers = {}) {
+  return new Response(JSON.stringify({ error: { type: "upstream_error", code, message } }), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  })
+}
+
+export function signInExpiredResponse(message = "Marvis 登录态已过期，请重新登录。") {
+  return errorResponse(401, "sign_in_expired", message, { "X-Magpie-Sign-In": "expired" })
+}
+
+export function modelUnavailableResponse(id, exampleModel) {
+  return errorResponse(
+    404,
+    "model_unavailable",
+    `模型「${String(id).slice(0, 120)}」已被标记为持续不可用（上游稳定失败），` +
+      `这次请求没有发往上游。请在模型列表里重新选择一个真实模型名条目（例如 ${exampleModel}）。`,
+  )
+}

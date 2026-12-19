@@ -7,22 +7,27 @@
 //   每次都要把读到的 opts 展开再写回，否则会把别的键抹掉。只在按「保存」时写一次。
 
 (async () => {
-  const FALLBACK = "You are a helpful assistant."
+  const FALLBACK = "You are Marvis, Tencent's AI assistant."
   const $ = (id) => document.getElementById(id)
   const row = $("value")
   const dlg = $("dlg")
   const form = $("form")
   const input = $("text")
   const saved = $("saved")
+  const dlgSaved = $("dlg-status")
+  const reset = $("reset")
+  const saveBtn = $("save")
 
   const STRINGS = {
     zh: {
       label: "首行文本",
       open: "设置…",
       title: "首行文本",
-      hint: "「每个请求都改写首行」打开时，system 提示词的第一行会换成下面这句。",
+      hint: "「被上游拒绝时改写首行」开：403 内容过滤时换成下面这句重试一次；「每个请求都改写首行」开：每个请求都换成下面这句。留空 = 内置兜底句。",
       note: `留空 = ${FALLBACK}（不含任何 agent 产品名）`,
       empty: "（内置兜底句）",
+      reset: "恢复默认",
+      cleared: "已清空，点「保存」后使用内置兜底句",
       cancel: "取消",
       save: "保存",
       done: "已保存 · 下一个请求起生效",
@@ -33,9 +38,11 @@
       label: "First line",
       open: "Edit…",
       title: "First line text",
-      hint: "With “every request” on, the system prompt's first line becomes this one.",
+      hint: "When “rewrite when refused” is on, a 403 content-filter retry uses this line; when “rewrite every request” is on, every request uses it. Empty = the built-in fallback.",
       note: `Empty = ${FALLBACK} (no agent product name in it)`,
       empty: "(the built-in fallback)",
+      reset: "Reset",
+      cleared: "Cleared · click Save to use the built-in fallback",
       cancel: "Cancel",
       save: "Save",
       done: "Saved · takes effect on the next request",
@@ -54,8 +61,9 @@
   $("text-label") && ($("text-label").textContent = t.label)
   $("hint").textContent = t.hint
   $("fallback-note").textContent = t.note
+  reset.textContent = t.reset
   $("cancel").textContent = t.cancel
-  $("save").textContent = t.save
+  saveBtn.textContent = t.save
   input.placeholder = FALLBACK
 
   /** 读到的整份选项 —— 写回时必须原样带上 */
@@ -94,6 +102,7 @@
     paint()
     input.value = textOf(opts)
     saved.textContent = ""
+    dlgSaved.textContent = ""
     if (typeof dlg.showModal === "function") {
       dlg.showModal()
       input.focus()
@@ -106,6 +115,11 @@
   }
 
   $("open").addEventListener("click", open)
+  reset.addEventListener("click", () => {
+    input.value = ""
+    input.focus()
+    dlgSaved.textContent = t.cleared
+  })
 
   form.addEventListener("submit", async (ev) => {
     const action = ev.submitter?.value || "cancel"
@@ -117,16 +131,21 @@
     }
     // 写回一个键；老形状（text / firstLine）一并收掉，不留下两份文本
     const { firstLine: _legacy, text: _old, ...rest } = opts
-    const next = { ...rest, [KEY]: input.value }
+    const next = { ...rest, [KEY]: input.value.trim() }
+    if (saveBtn.disabled) return
+    saveBtn.disabled = true
     try {
       const back = await magpie.options.set(next)
       opts = back && typeof back === "object" && !Array.isArray(back) ? back : next
       paint()
       saved.textContent = t.done
+      dlgSaved.textContent = ""
       if (typeof dlg.close === "function") dlg.close()
       else dlg.removeAttribute("open")
     } catch (err) {
-      saved.textContent = t.fail + (err?.message || err)
+      dlgSaved.textContent = t.fail + (err?.message || err)
+    } finally {
+      saveBtn.disabled = false
     }
   })
 

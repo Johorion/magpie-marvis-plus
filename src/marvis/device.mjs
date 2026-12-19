@@ -1,29 +1,14 @@
-// 虚拟设备 —— 给每个账号一个独立的设备标识
-//
-// ⚠ token 与 `guid` 绑定：换掉 guid 会掉登录态。
-//
-// 客户端默认所有账号共用本机 `svid`，所以**新号登录会把旧号顶掉**
-// （同一 guid 只保留一个有效登录态）。给每个账号分配独立 guid，
-// 相当于给每个号一台“虚拟设备”，多个号就能并存。
-//
-// 这里只负责**生成 guid**和**登录过程中的临时映射**：
-//   · `authorize()` 生成 guid，按 OAuth state 暂存；
-//   · `callback()` 用 state 取回同一个 guid，再交给换取请求；
-//   · 成功后 guid 由 `authOf()` 写进账号 metadata，后续请求一直用它。
+// Virtual devices: one device guid per account so logins do not invalidate each other.
 
 import { randomBytes } from "node:crypto"
 
-/** 生成一个 32 位小写 hex 的设备 guid（与 Marvis 的 svid 同形状） */
+/** Generate a 32-character lowercase hex device guid (same shape as Marvis svid). */
 export function newDeviceGuid() {
   return randomBytes(16).toString("hex")
 }
 
 /**
- * 登录过程中的 state → guid 暂存表。
- *
- * 为什么需要它：QQ 的 `state` 原本是随机小数，不能把 guid 塞进去改变官方参数形状；
- * 而 `authorize()` 与 `callback()` 是两次独立调用，中间不能靠模块级“当前账号”变量
- * （宿主同进程跑所有账号，会串号）。用 state 做 key 是唯一不改变请求格式的关联方式。
+ * Bounded state -> guid map for an in-flight authorization.
  *
  * @param {{ ttlMs?: number, now?: () => number }} [opts]
  */
@@ -39,21 +24,13 @@ export function createDeviceRegistry({ ttlMs = 10 * 60_000, now = Date.now } = {
   }
 
   return {
-    /**
-     * @param {string} state
-     * @param {string} guid
-     */
     remember(state, guid) {
       if (!state || !guid) return
       prune()
       map.set(String(state), { guid: String(guid), at: now() })
     },
 
-    /**
-     * 取出并删除（一次性）。
-     * @param {string} state
-     * @returns {string} 没有就返回空串
-     */
+    /** Take and remove the guid for a state (one-shot). */
     take(state) {
       if (!state) return ""
       prune()
@@ -63,7 +40,6 @@ export function createDeviceRegistry({ ttlMs = 10 * 60_000, now = Date.now } = {
       return hit.guid
     },
 
-    /** 当前暂存数量（测试/诊断用） */
     get size() {
       prune()
       return map.size
@@ -71,11 +47,7 @@ export function createDeviceRegistry({ ttlMs = 10 * 60_000, now = Date.now } = {
   }
 }
 
-/**
- * 从 URL 里取 OAuth state。
- * @param {string} url
- * @returns {string}
- */
+/** Extract the OAuth state parameter from a URL; empty string on invalid input. */
 export function stateOfUrl(url) {
   try {
     return new URL(String(url)).searchParams.get("state") ?? ""
