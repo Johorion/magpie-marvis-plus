@@ -53,7 +53,7 @@ test("provider identity and base endpoints", () => {
   assert.equal(REFRESH_PATH, "/marvis_client_login/marvis_refresh_token")
   assert.deepEqual(LOGIN_TYPE, { QC: "1", WX: "2" })
   assert.equal(CLIENT, "AsyncOpenAI/Python 2.32.0")
-  assert.match(BROWSER_UA, /Marvis\/1\.60\.3300\.408/)
+  assert.match(BROWSER_UA, /Marvis\/1\.60\.3800\.92/)
   assert.equal(REFRESH_LEAD_MS, 5 * 60_000)
   assert.equal(DEFAULT_OUTPUT_TOKENS, 32_000)
   assert.ok(ICON.startsWith("data:image/png;base64,"))
@@ -105,7 +105,7 @@ test("staticModels() has the config quick shape for all 3 ids", () => {
     assert.equal(typeof m.reasoning, "boolean")
     assert.equal(m.toolcall, undefined, "config shape uses tool_call, not toolcall")
     assert.equal(typeof m.limit.context, "number")
-    assert.equal(m.limit.output, DEFAULT_OUTPUT_TOKENS)
+    assert.equal(m.limit.output, id === "deepseek-v4.1-flash-1214" ? 128_000 : DEFAULT_OUTPUT_TOKENS)
   }
   assert.equal(models["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4.1-flash-official")
   assert.equal(models["deepseek-v4.1-flash-1214"].attachment, true)
@@ -156,7 +156,7 @@ test("providerModels() has the OpenCode shape with five explicit input modalitie
     assert.equal(m.capabilities.input.pdf, false)
     assert.deepEqual(m.capabilities.output, { text: true })
     assert.equal(typeof m.limit.context, "number")
-    assert.equal(m.limit.output, DEFAULT_OUTPUT_TOKENS)
+    assert.equal(m.limit.output, id === "deepseek-v4.1-flash-1214" ? 128_000 : DEFAULT_OUTPUT_TOKENS)
   }
   assert.equal(models["deepseek-v4.1-flash-1214"].api.id, "deepseek-v4.1-flash-official")
   assert.equal(models["deepseek-v4.1-flash-1214"].capabilities.attachment, true)

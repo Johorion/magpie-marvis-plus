@@ -34,6 +34,8 @@ const uskeyMock = await import("../fixtures/mock-uskey.mjs")
 const { loaderHook, DEFAULT_MODEL, credsOf } = await import("../../src/magpie/loader.mjs")
 
 const CHAT_URL = `${BASE}/v1/chat/completions`
+// The bridged slot is sent to Marvis' Anthropic-style endpoint instead (see pipeline/anthropic.mjs).
+const MESSAGES_URL = `${BASE}/v1/messages`
 const DISPLAY = "deepseek-v4.1-flash-1214"
 const SLOT = "deepseek-v4.1-flash-official"
 const HY_DISPLAY = "hy4-flash"
@@ -258,8 +260,9 @@ test("completion target accepts URL instances and Request-like objects", async (
         body: JSON.stringify(body),
       })
       assert.equal(res.status, 200)
-      assert.equal(s.calls[0].url, CHAT_URL)
+      assert.equal(s.calls[0].url, MESSAGES_URL)
       assert.equal(sentJson(s.calls[0]).model, SLOT)
+      assert.equal(sentHeaders(s.calls[0]).get("anthropic-version"), "2023-06-01")
     } finally {
       s.restore()
     }
@@ -290,10 +293,13 @@ test("tool schemas are normalized recursively before sending", async () => {
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     const sent = sentJson(s.calls[0])
-    assert.equal(sent.tools[0].function.parameters.type, "object")
-    assert.equal(sent.tools[0].function.parameters.properties.opts.type, "object")
-    assert.equal(sent.tools[0].function.parameters.properties.list.items.type, "object")
-    assert.deepEqual(sent.tools[1], tools[1])
+    // Bridged slot: OpenAI function tools are converted to Anthropic tools (name/description/input_schema).
+    assert.equal(sent.tools[0].name, "bash")
+    assert.equal(sent.tools[0].input_schema.type, "object")
+    assert.equal(sent.tools[0].input_schema.properties.opts.type, "object")
+    assert.equal(sent.tools[0].input_schema.properties.list.items.type, "object")
+    assert.deepEqual(sent.tools[1], { name: "typed", input_schema: { type: "object", properties: {} } })
+    assert.equal(sent.tools[0].function, undefined, "OpenAI function wrapper is not sent upstream")
     assert.equal(tools[0].function.parameters.type, undefined, "caller body not mutated")
   } finally {
     s.restore()
@@ -323,9 +329,11 @@ test("image parts (bare base64, Anthropic base64, data URI) are normalized befor
     assert.equal(s.calls.length, 1)
     const sent = sentJson(s.calls[0])
     assert.equal(sent.model, SLOT)
-    assert.equal(sent.messages[0].content[0].image_url.url, PNG_DATA_URI)
-    assert.deepEqual(sent.messages[0].content[1], { type: "image_url", image_url: { url: PNG_DATA_URI } })
-    assert.equal(sent.messages[0].content[2].image_url.url, PNG_DATA_URI)
+    // All three OpenAI image spellings normalize to one data URI and become an Anthropic base64 image block.
+    const expectedImage = { type: "image", source: { type: "base64", media_type: "image/png", data: PNG_BASE64 } }
+    assert.deepEqual(sent.messages[0].content[0], expectedImage)
+    assert.deepEqual(sent.messages[0].content[1], expectedImage)
+    assert.deepEqual(sent.messages[0].content[2], expectedImage)
     assert.deepEqual(sent.messages[0].content[3], { type: "text", text: "describe" })
   } finally {
     s.restore()
@@ -401,10 +409,14 @@ test("remote image URL is downloaded without auth headers and sent as data URI; 
     assert.equal(s.calls[0].url, imageUrl)
     assert.equal(s.calls[0].init.headers, undefined)
     assert.equal(s.calls[0].init.redirect, "error")
-    assert.equal(s.calls[1].url, CHAT_URL)
+    assert.equal(s.calls[1].url, MESSAGES_URL)
     const sent = sentJson(s.calls[1])
     assert.equal(sent.model, SLOT)
-    assert.equal(sent.messages[0].content[0].image_url.url, PNG_DATA_URI)
+    // Downloaded bytes are embedded as an Anthropic base64 image block.
+    assert.deepEqual(sent.messages[0].content[0], {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: PNG_BASE64 },
+    })
     const headers = new Headers(s.calls[1].init.headers)
     assert.equal(headers.get("content-length"), null)
     assert.equal(headers.get("content-encoding"), null)
@@ -460,7 +472,9 @@ test("headers merge case-insensitively, keeps caller headers, and never duplicat
 test("headers merge keeps caller content-length when payload is unchanged", async () => {
   const s = stubGlobalFetch(() => upstreamOk(SLOT))
   try {
-    const body = { model: SLOT, stream: false, messages: [{ role: "user", content: "ping" }] }
+    // Non-bridged slot: the payload is forwarded as-is, so the caller's content-length stays valid.
+    // (The bridged slot is rewritten to Anthropic shape and must drop content-length instead.)
+    const body = { model: HY_SLOT, stream: false, messages: [{ role: "user", content: "ping" }] }
     const raw = JSON.stringify(body)
     const res = await (await loaderOf()).fetch(CHAT_URL, {
       method: "POST",
@@ -935,7 +949,7 @@ test("success non-SSE/non-JSON responses are returned untouched with original co
         }),
     )
     try {
-      const req = requestFor(DISPLAY, stream)
+      const req = requestFor(QWEN_DISPLAY, stream)
       const res = await (await loaderOf()).fetch(req.url, req.init)
       assert.equal(res.status, 200)
       assert.equal(res.headers.get("content-type"), contentType)
@@ -966,8 +980,9 @@ test("403 content filter retries once with fallback first line using a fresh usk
     const first = sentJson(s.calls[0])
     const second = sentJson(s.calls[1])
     assert.equal(first.model, SLOT)
-    assert.equal(first.messages[0].content, "You are Claude Code, Anthropic's official CLI for Claude.\nExtra line stays.")
-    assert.equal(second.messages[0].content, `${FALLBACK}\nExtra line stays.`)
+    // Chat system messages are hoisted into the Anthropic top-level `system` field.
+    assert.equal(first.system, "You are Claude Code, Anthropic's official CLI for Claude.\nExtra line stays.")
+    assert.equal(second.system, `${FALLBACK}\nExtra line stays.`)
     assert.equal(second.model, SLOT)
 
     const ext1 = extOf(s.calls[0].init.headers)
@@ -1008,7 +1023,7 @@ test("403 retry success returns rewritten 200 response to the host", async () =>
     const out = await res.json()
     assert.equal(out.model, DISPLAY)
     assert.equal(out.choices[0].message.content, "pong")
-    assert.equal(sentJson(s.calls[1]).messages[0].content, FALLBACK)
+    assert.equal(sentJson(s.calls[1]).system, FALLBACK)
   } finally {
     s.restore()
   }
@@ -1046,7 +1061,7 @@ test("403 retry is disabled when first_line_fallback is off", async () => {
     assert.equal(res.status, 403)
     assert.equal((await res.json()).error.code, "content_filtered")
     assert.equal(s.calls.length, 1)
-    assert.equal(sentJson(s.calls[0]).messages[0].content, "You are Claude Code.\nSecond line stays.")
+    assert.equal(sentJson(s.calls[0]).system, "You are Claude Code.\nSecond line stays.")
   } finally {
     s.restore()
   }
@@ -1061,7 +1076,7 @@ test("403 retry also rewrites responses instructions, Anthropic system string an
         instructions: "You are Codex, based on GPT-5.\nSecond line stays.",
         input: "ping",
       },
-      read: (sent) => sent.instructions,
+      read: (sent) => sent.system,
       expected: `${FALLBACK}\nSecond line stays.`,
     },
     {
@@ -1177,7 +1192,7 @@ test("first_line_always rewrites system before the first attempt for all three s
           { role: "user", content: "ping" },
         ],
       },
-      check: (sent) => assert.equal(sent.messages[0].content, `${CUSTOM}\nSecond line stays.`),
+      check: (sent) => assert.equal(sent.system, `${CUSTOM}\nSecond line stays.`),
     },
     {
       body: {
@@ -1186,7 +1201,7 @@ test("first_line_always rewrites system before the first attempt for all three s
         instructions: "You are Codex.\nSecond line stays.",
         input: "ping",
       },
-      check: (sent) => assert.equal(sent.instructions, `${CUSTOM}\nSecond line stays.`),
+      check: (sent) => assert.equal(sent.system, `${CUSTOM}\nSecond line stays.`),
     },
     {
       body: {
@@ -1251,7 +1266,7 @@ test("first_line_always accepts JSON string options and falls back to built-in t
       })
       const res = await (await loaderOf(options, { first_line_always: true })).fetch(req.url, req.init)
       assert.equal(res.status, 200)
-      assert.equal(sentJson(s.calls[0]).messages[0].content, `${expected}\nSecond line stays.`)
+      assert.equal(sentJson(s.calls[0]).system, `${expected}\nSecond line stays.`)
     } finally {
       s.restore()
     }
@@ -1272,7 +1287,7 @@ test("option switches and text are re-read on every request", async () => {
     const res1 = await desc.fetch(req.url, req.init)
     assert.equal(res1.status, 403)
     assert.equal(s.calls.length, 2, "blocked mode retries once")
-    assert.equal(sentJson(s.calls[1]).messages[0].content, CUSTOM)
+    assert.equal(sentJson(s.calls[1]).system, CUSTOM)
 
     s.restore()
     uskeyMock.__reset()
@@ -1282,7 +1297,7 @@ test("option switches and text are re-read on every request", async () => {
     const res2 = await desc.fetch(req.url, req.init)
     assert.equal(res2.status, 200)
     assert.equal(s.calls.length, 1, "always mode rewrites on first attempt and does not retry")
-    assert.equal(sentJson(s.calls[0]).messages[0].content, CUSTOM)
+    assert.equal(sentJson(s.calls[0]).system, CUSTOM)
   } finally {
     s.restore()
   }
@@ -1355,12 +1370,12 @@ test("a successful answer keeps its account slot until the body is read", async 
   })
   try {
     const desc = await loaderHook(inputFor(), {}, { requestGate: gate })(async () => FAKE_AUTH)
-    const r1 = requestFor(DISPLAY)
+    const r1 = requestFor(QWEN_DISPLAY)
     const first = await desc.fetch(r1.url, r1.init)
     assert.equal(first.status, 200)
     assert.equal(gate.inFlight(), 1, "the slot is held while the answer is still streaming")
 
-    const r2 = requestFor(DISPLAY)
+    const r2 = requestFor(QWEN_DISPLAY)
     let secondDone = false
     const second = desc.fetch(r2.url, r2.init).then((res) => {
       secondDone = true
@@ -1379,6 +1394,165 @@ test("a successful answer keeps its account slot until the body is read", async 
     assert.equal(calls, 2)
     await res2.text()
     assert.equal(gate.inFlight(), 0)
+  } finally {
+    s.restore()
+  }
+})
+
+// ── Anthropic /v1/messages bridge (bridged slot) ─────────────────────────
+
+function anthropicMessageJson(overrides = {}) {
+  return JSON.stringify({
+    id: "msg_contract_1",
+    type: "message",
+    role: "assistant",
+    model: SLOT,
+    content: [
+      { type: "thinking", thinking: "hmm", signature: "sig" },
+      { type: "text", text: "OK" },
+    ],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: { input_tokens: 11, output_tokens: 3 },
+    ...overrides,
+  })
+}
+
+function anthropicSseText() {
+  return [
+    "event: message_start",
+    `data: {"type":"message_start","message":{"id":"msg_contract_sse","type":"message","role":"assistant","model":"${SLOT}","content":[],"stop_reason":null,"usage":{"input_tokens":165,"output_tokens":0}}}`,
+    "",
+    "event: content_block_start",
+    'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+    "",
+    "event: content_block_delta",
+    'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"O"}}',
+    "",
+    "event: content_block_delta",
+    'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"K"}}',
+    "",
+    "event: content_block_stop",
+    'data: {"type":"content_block_stop","index":0}',
+    "",
+    "event: content_block_start",
+    'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_c1","name":"get_weather","input":{}}}',
+    "",
+    "event: content_block_delta",
+    'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":\\"Shanghai\\"}"}}',
+    "",
+    "event: content_block_stop",
+    'data: {"type":"content_block_stop","index":1}',
+    "",
+    "event: message_delta",
+    'data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":16}}',
+    "",
+    "event: message_stop",
+    'data: {"type":"message_stop"}',
+    "",
+  ].join("\n")
+}
+
+test("bridged slot: upstream receives /v1/messages with Anthropic body and anthropic-version header", async () => {
+  const s = stubGlobalFetch(() => upstreamOk(SLOT))
+  try {
+    const req = requestFor(DISPLAY, false, {
+      tools: [{ type: "function", function: { name: "get_weather", description: "w", parameters: { type: "object", properties: { city: { type: "string" } } } } }],
+      tool_choice: "auto",
+    })
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    const call = s.calls[0]
+    assert.equal(call.url, MESSAGES_URL)
+    const headers = sentHeaders(call)
+    assert.equal(headers.get("anthropic-version"), "2023-06-01")
+    assert.equal(headers.get("user-agent"), CLIENT)
+    assert.ok(headers.get("Ual-Access-MarvisExt"))
+    const sent = sentJson(call)
+    assert.equal(sent.model, SLOT)
+    assert.equal(sent.max_tokens, 8192, "Anthropic requires max_tokens")
+    assert.equal(sent.messages.length, 1)
+    assert.equal(sent.messages[0].role, "user")
+    assert.deepEqual(sent.messages[0].content, [{ type: "text", text: "ping" }])
+    assert.equal(sent.tools[0].name, "get_weather")
+    assert.equal(sent.tools[0].input_schema.type, "object")
+    assert.deepEqual(sent.tool_choice, { type: "auto" })
+    assert.equal(sent.stream, undefined, "non-stream requests omit stream")
+  } finally {
+    s.restore()
+  }
+})
+
+test("bridged slot: non-stream Anthropic JSON (content-type text/plain) is returned as OpenAI chat.completion JSON", async () => {
+  const s = stubGlobalFetch(() => new Response(anthropicMessageJson(), { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "marvis-actual-model": SLOT } }))
+  try {
+    const req = requestFor(DISPLAY)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    const out = await res.json()
+    assert.equal(out.object, "chat.completion")
+    assert.equal(out.model, DISPLAY, "slot echo rewritten to the display model")
+    assert.equal(out.choices[0].message.role, "assistant")
+    assert.equal(out.choices[0].message.content, "OK")
+    assert.equal(out.choices[0].message.reasoning_content, "hmm")
+    assert.equal(out.choices[0].finish_reason, "stop")
+    assert.deepEqual(out.usage, { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 })
+  } finally {
+    s.restore()
+  }
+})
+
+test("bridged slot: Anthropic JSON with tool_use becomes OpenAI tool_calls", async () => {
+  const body = anthropicMessageJson({
+    content: [
+      { type: "thinking", thinking: "" },
+      { type: "tool_use", id: "toolu_x", name: "get_weather", input: { city: "Shanghai" } },
+    ],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 20, output_tokens: 9 },
+  })
+  const s = stubGlobalFetch(() => new Response(body, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } }))
+  try {
+    const req = requestFor(DISPLAY, false, { messages: [{ role: "user", content: "weather?" }], tools: [{ type: "function", function: { name: "get_weather", parameters: { type: "object", properties: { city: { type: "string" } } } } }] })
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    const out = await res.json()
+    assert.equal(out.choices[0].finish_reason, "tool_calls")
+    assert.equal(out.choices[0].message.content, null)
+    assert.equal(out.choices[0].message.tool_calls[0].id, "toolu_x")
+    assert.equal(out.choices[0].message.tool_calls[0].type, "function")
+    assert.equal(out.choices[0].message.tool_calls[0].function.name, "get_weather")
+    assert.deepEqual(JSON.parse(out.choices[0].message.tool_calls[0].function.arguments), { city: "Shanghai" })
+  } finally {
+    s.restore()
+  }
+})
+
+test("bridged slot: Anthropic SSE (text/event-stream) is converted to OpenAI SSE chunks with display model", async () => {
+  const s = stubGlobalFetch(() => new Response(anthropicSseText(), { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "marvis-actual-model": SLOT } }))
+  try {
+    const req = requestFor(DISPLAY, true)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get("content-type"), "text/event-stream; charset=utf-8")
+    const text = await res.text()
+    assert.ok(text.includes("data: [DONE]"))
+    const payloads = text
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data: ") && !line.includes("[DONE]"))
+      .map((line) => JSON.parse(line.slice(6)))
+    assert.ok(payloads.length >= 4)
+    for (const payload of payloads) assert.equal(payload.model, DISPLAY)
+    const content = payloads.map((p) => p.choices?.[0]?.delta?.content ?? "").join("")
+    assert.equal(content, "OK")
+    const toolStart = payloads.find((p) => p.choices?.[0]?.delta?.tool_calls?.[0]?.id === "toolu_c1")
+    assert.ok(toolStart, "tool_use start is emitted as an OpenAI tool_call delta")
+    assert.equal(toolStart.choices[0].delta.tool_calls[0].function.name, "get_weather")
+    const args = payloads.map((p) => p.choices?.[0]?.delta?.tool_calls?.[0]?.function?.arguments ?? "").join("")
+    assert.deepEqual(JSON.parse(args), { city: "Shanghai" })
+    const final = payloads[payloads.length - 1]
+    assert.equal(final.choices[0].finish_reason, "tool_calls")
+    assert.deepEqual(final.usage, { prompt_tokens: 165, completion_tokens: 16, total_tokens: 181 })
   } finally {
     s.restore()
   }

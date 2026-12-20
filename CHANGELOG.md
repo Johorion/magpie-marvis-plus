@@ -2,6 +2,16 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.1 — 2026-12-21
+
+### Changed
+
+- 合入修复版上游 `magpie-marvis`（2026-12-21 构建）的原生签票修复：更新 `native/beacon_wrapper.dll` 与 `native-manifest.json` 哈希；`native/uskey_worker.py` 的 `APP_VER` 升到 `1.60.3800.92`；`src/marvis/protocol.mjs` 的默认 `clientVersion` 同步为 `1.60.3800.92`；`src/marvis/catalog.mjs` 的浏览器 UA 同步升级。
+- 合入 `/v1/messages` Anthropic 风格桥接：新增 `src/pipeline/anthropic.mjs`，`src/magpie/loader.mjs` 对 `deepseek-v4.1-flash-official` 槽位切到 Marvis Messages 端点并转换请求/响应；DeepSeek V4.1 Flash 1214 输出上限更新为 128000。
+- 保留原版 Plus 的全部本地登录入口：QQ 授权、微信授权、从本机 Marvis 导入、QQ/微信粘贴回调地址；保留 `src/magpie/methods.mjs` 与 `src/marvis/desktop.mjs` 等原实现。
+- 保留 NAS / Linux 远程 uskey 签票（`MARVIS_USKEY_URL` / `MARVIS_USKEY_FORCE_REMOTE`）与远程 qimei36 记忆；`src/marvis/uskey.mjs`、`src/marvis/fingerprint.mjs`、`src/marvis/protocol.mjs` 的远程调用参数继续使用原账号 guid/openid/loginType。
+- 增加修复版的 Anthropic 转换测试与新的 loader/model 断言；全量 323 tests pass，`SYNTAX_OK 64 files`。
+
 ## 0.3.0 — 2026-12-19
 
 ### Changed

@@ -272,7 +272,7 @@ test("mergeModels user fields win; missing default fields are filled; extra fiel
   assert.equal(model.id, "deepseek-v4.1-flash-1214")
   assert.equal(model.apiId, "deepseek-v4.1-flash-official")
   assert.equal(model.limit.context, 2_000_000)
-  assert.equal(model.limit.output, 32_000)
+  assert.equal(model.limit.output, 128_000)
   assert.deepEqual(model.modalities, { input: ["text"], output: ["text"] })
   assert.equal(model.reasoning, false)
   assert.equal(model.customField, "keep-me")

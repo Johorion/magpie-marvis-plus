@@ -18,6 +18,13 @@ import { normalizeTools } from "../pipeline/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
 import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
 import {
+  ANTHROPIC_VERSION,
+  messagesUrlFor,
+  toAnthropicRequest,
+  translateMessagesResponse,
+  usesMessagesEndpoint,
+} from "../pipeline/anthropic.mjs"
+import {
   classifyUpstreamError,
   errorResponse,
   signInExpiredResponse,
@@ -178,15 +185,34 @@ export function loaderHook(input, options = {}, deps = {}) {
           }
           try {
             let headers
+            let upstreamUrl = url
+            let messagesBridge = false
+            let bridgeModel = DEFAULT_MODEL
             try {
               let model = DEFAULT_MODEL
+              let parsedPayload = null
               try {
-                const parsed = JSON.parse(payload)
-                model = String(parsed?.model ?? DEFAULT_MODEL)
+                parsedPayload = JSON.parse(payload)
+                model = String(parsedPayload?.model ?? DEFAULT_MODEL)
+                bridgeModel = model
               } catch {
                 /* non-JSON payload signs with the default slot */
               }
               headers = await llmHeaders(creds, { scene: "agent_chat", agentTag: "main", model })
+              // deepseek-v4.1-flash-official works through Marvis' Anthropic-style
+              // /v1/messages endpoint with the local 504-char native uskey; the old
+              // /v1/chat/completions path rejects that ticket with 4100404.
+              if (
+                parsedPayload &&
+                typeof parsedPayload === "object" &&
+                !Array.isArray(parsedPayload) &&
+                usesMessagesEndpoint(model)
+              ) {
+                headers = { ...headers, "anthropic-version": ANTHROPIC_VERSION }
+                upstreamUrl = messagesUrlFor(url)
+                payload = JSON.stringify(toAnthropicRequest(parsedPayload))
+                messagesBridge = true
+              }
             } catch (err) {
               throw new HeaderUnavailable(redactText(err?.message ?? String(err)))
             }
@@ -195,7 +221,14 @@ export function loaderHook(input, options = {}, deps = {}) {
             const afterMint = requestGate.riskRemaining()
             if (afterMint > 0) throw new RiskCooldownError(afterMint)
             const merged = mergeHeaders(headers, init?.headers, payload !== init?.body)
-            return await fetch(url, { ...init, body: payload, headers: merged })
+            const upstreamRes = await fetch(upstreamUrl, { ...init, body: payload, headers: merged })
+            if (messagesBridge && upstreamRes.ok) {
+              return await translateMessagesResponse(upstreamRes, {
+                model: DISPLAY_BY_SLOT[canonicalModelId(bridgeModel)] ?? bridgeModel,
+                wantsStream,
+              })
+            }
+            return upstreamRes
           } catch (err) {
             // No response came back, so the slot must not stay taken by an aborted attempt.
             const current = slot

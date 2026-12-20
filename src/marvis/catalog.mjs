@@ -26,7 +26,7 @@ export const LOGIN_TYPE = Object.freeze({ QC: "1", WX: "2" })
 export const CLIENT = "AsyncOpenAI/Python 2.32.0"
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-  "Marvis/1.60.3300.408 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36"
+  "Marvis/1.60.3800.92 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36"
 
 export const REFRESH_LEAD_MS = 5 * 60_000
 export const DEFAULT_OUTPUT_TOKENS = 32_000
@@ -47,6 +47,7 @@ export const MODELS = Object.freeze([
     id: "deepseek-v4.1-flash-1214",
     label: "DeepSeek V4.1 Flash 1214",
     context: 1_000_000,
+    output: 128_000,
     capabilities: Object.freeze({ reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }),
   }),
   Object.freeze({
@@ -66,6 +67,9 @@ export const MODELS = Object.freeze([
 ])
 
 export const DEFAULT_MODEL = "deepseek-v4.1-flash-official"
+
+/** Slots served through Marvis' Anthropic-style /v1/messages endpoint. */
+export const ANTHROPIC_MESSAGES_SLOTS = Object.freeze(["deepseek-v4.1-flash-official"])
 
 export const DISPLAY_BY_SLOT = Object.freeze(
   Object.fromEntries(MODELS.map((model) => [model.slot, model.id])),
@@ -131,7 +135,7 @@ function commonMetadata(model) {
   const { capabilities } = model
   return {
     ...(capabilities.reasoning && capabilities.efforts ? { variants: variantsOf(capabilities.efforts) } : {}),
-    limit: { context: model.context, output: DEFAULT_OUTPUT_TOKENS },
+    limit: { context: model.context, output: model.output ?? DEFAULT_OUTPUT_TOKENS },
   }
 }
 

@@ -45,7 +45,7 @@ export function marvisExt(acct, ctx = {}) {
     nonce,
     reqScene: 1,
     taskType: "user",
-    clientVersion: acct.clientVersion ?? "1.60.3400.795",
+    clientVersion: acct.clientVersion ?? "1.60.3800.92",
     isIoa: false,
   })
 }

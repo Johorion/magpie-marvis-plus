@@ -94,7 +94,7 @@ test("marvisExt defaults: empty guid, default clientVersion, local uskey and gen
     "isIoa",
   ])
   assert.equal(ext.guid, "")
-  assert.equal(ext.clientVersion, "1.60.3400.795")
+  assert.equal(ext.clientVersion, "1.60.3800.92")
   assert.equal(ext.reqScene, 1)
   assert.equal(ext.taskType, "user")
   assert.equal(ext.isIoa, false)
@@ -186,7 +186,7 @@ test("llmHeaders mints a fresh uskey ticket and returns the full model gateway h
   assert.equal(ext.uskey, "test-ticket-1")
   assert.equal(ext.nonce, busNonce)
   assert.equal(ext.guid, ACCT.guid)
-  assert.equal(ext.clientVersion, "1.60.3400.795")
+  assert.equal(ext.clientVersion, "1.60.3800.92")
   assert.equal(ext.isIoa, false)
   assert.equal(ext.qimei36, undefined)
 })
