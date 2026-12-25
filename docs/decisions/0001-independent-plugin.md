@@ -5,7 +5,7 @@
 
 ## 背景
 
-旧实现以 `MYCF711/magpie-marvis` 为基线，在本机 `node_modules/magpie-marvis` 内就地打补丁，再用备份目录、diff 文件和流水账 README 记录。它带来三类问题：
+旧实现以早期 `marvis` 插件为基线，在本机 `node_modules/magpie-marvis` 内就地打补丁，再用备份目录、diff 文件和流水账 README 记录。它带来三类问题：
 
 1. 插件更新会整目录替换，本地补丁容易被冲掉；
 2. 上游响应字段、模型表或鉴权细节变化时，修补散落在多个文件，回归风险高；

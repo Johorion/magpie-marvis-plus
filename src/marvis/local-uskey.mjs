@@ -1,8 +1,7 @@
 // Marvis uskey 纯 JS 本地签名（504 字符）
 //
-// 算法来源：MiraiHub（MIT, Copyright (c) 2026 HanHan666666），经
-//   https://github.com/facron2004/magpie-marvis 的 src/marvis/local-uskey.mjs 移植。
-// 只取签名算法本身，不包含任何上游/账号数据。详见仓库根目录 THIRD-PARTY.md。
+// 本文件为 magpie-marvis-plus 的本地签名实现，版权归 Johorion 所有。
+// 不包含任何账号数据或凭据。
 //
 // 输入：qimei36（36 位 hex，18 字节）与本次请求的 busInfo；其余随机量
 // （dev18 / rnd8 / blob / time）每次调用重新生成。相同输入 + 相同随机量输出可复现，

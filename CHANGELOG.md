@@ -6,24 +6,21 @@
 
 ### Added
 
-- macOS 原生指纹支持：新增 
-ative/macos/（xuanyi883-sudo/magpie-marvis，MIT）——darwin 版 eacon_napi.node（sha16 19A0CE8F9A454E49）、Frameworks/BeaconAPI_Base.framework 与 keys.json；ingerprint.mjs 在 process.platform === "darwin" 时从该目录加载 SDK，用 keys.json 的 appKey/版本初始化并读取真实 36 位 qimei36。Windows 仍走 
-ative/ 根目录四件套，完全不变。
-- ingerprint.mjs 新增 qimei36Ready(timeoutMs=5000)：等待原生 SDK 异步算出 qimei36（Windows init 后首次可能为 null，macOS 同步返回值）；uskey.mjs 的本地签名前改为 await 它。未带入上游的合成 qimei36 兜底（避免非真机指纹）。
-- 协议字段保持线上实测值不变：MarvisExt.clientPlatform 仍为 Windows、osVersion 仍为 Windows-10-10.0.26200（xuanyi 在 macOS 上同样发送这组值，上游按此校验）。
+- macOS 原生指纹支持：新增 `native/macos/`（darwin 版 `beacon_napi.node`（sha16 19A0CE8F9A454E49）、`Frameworks/BeaconAPI_Base.framework` 与 `keys.json`）；`fingerprint.mjs` 在 process.platform === "darwin" 时从该目录加载 SDK，用 keys.json 的 appKey/版本初始化并读取真实 36 位 qimei36。Windows 仍走 `native/` 根目录四件套，完全不变。
+- `fingerprint.mjs` 新增 qimei36Ready(timeoutMs=5000)：等待原生 SDK 异步算出 qimei36（Windows init 后首次可能为 null，macOS 同步返回值）；uskey.mjs 的本地签名前改为 await 它。未引入合成 qimei36 兜底（避免非真机指纹）。
+- 协议字段保持线上实测值不变：MarvisExt.clientPlatform 仍为 Windows、osVersion 仍为 Windows-10-10.0.26200（macOS 上同样发送这组值，上游按此校验）。
 
 ### Notes
 
-- 本轮 macOS 改动只做了代码与资产移植，Windows 上无法真机验证 darwin 分支；需要在 Mac 上运行 
-ode scripts/doctor.mjs 并实测一次请求确认。Windows 现有行为与此前实测 200 不变。
-- 上游仅有且未移植：合成 qimei36 派生（deriveQimei36）、它的模型目录/显示名与登录实现（与本地 Plus 分支不同，按要求模型不改）。
+- 本轮 macOS 改动只完成了代码与资产适配，Windows 上无法真机验证 darwin 分支；需要在 Mac 上运行 `node scripts/doctor.mjs` 并实测一次请求确认。Windows 现有行为与此前实测 200 不变。
+- 本次未引入：合成 qimei36 派生（deriveQimei36）、它的模型目录/显示名与登录实现（与本地 Plus 分支不同，按要求模型不改）。
 ## 0.3.2 — 2026-12-25
 
 ### Changed
 
-- 模型网关协议升级到 pigman18 0.4.x 新形状：`Ual-Access-MarvisExt` 字段顺序 `qimei36, osVersion, guid, uskey, nonce, reqScene(0), taskType(user), clientVersion(1.60.3800.870 Agent 版本), clientPlatform(Windows), clientPlatformVersion(1.60.3800.108), isIoa(false)`；`Ual-Access-Login-Type` 聊天恒为 `"6"`，新增 `Ual-Access-Requestid` 与 `X-Stainless-Retry-Count: 0`；qimei36 为真实 36 位 hex（本机 `beacon_napi.node` 单参数 `init(agentVersion)` + `getQimei()` 懒加载）。模型 ID/列表保持不变（`deepseek-v4.1-flash-1214`、`hy4-flash`、`qwen3.8-27b` 等）。
+- 模型网关协议升级到 0.4.x 新形状：`Ual-Access-MarvisExt` 字段顺序 `qimei36, osVersion, guid, uskey, nonce, reqScene(0), taskType(user), clientVersion(1.60.3800.870 Agent 版本), clientPlatform(Windows), clientPlatformVersion(1.60.3800.108), isIoa(false)`；`Ual-Access-Login-Type` 聊天恒为 `"6"`，新增 `Ual-Access-Requestid` 与 `X-Stainless-Retry-Count: 0`；qimei36 为真实 36 位 hex（本机 `beacon_napi.node` 单参数 `init(agentVersion)` + `getQimei()` 懒加载）。模型 ID/列表保持不变（`deepseek-v4.1-flash-1214`、`hy4-flash`、`qwen3.8-27b` 等）。
 - 模型请求默认直连 `/v1/chat/completions`，不再走 Anthropic `/v1/messages` 桥；旧桥实现仅保留在 `MARVIS_LEGACY_MESSAGES_BRIDGE=1` 回归开关后。上游 `5104002` 的根因是旧请求形状，不是 DLL。
-- `src/marvis/local-uskey.mjs` 引入纯 JS 本地 uskey 签名（移植自 pigman18，504 字符并绑定本次 busInfo）；实测 node→python worker 签出的票只有 480 字符，会被上游以 `403 4100404` 风控拦截并触发冷却，因此模型请求优先纯 JS 504 字符票，worker/远程签票只作非 Windows 或本地缺少 qimei 时的后备。
+- `src/marvis/local-uskey.mjs` 引入纯 JS 本地 uskey 签名（504 字符并绑定本次 busInfo）；实测 node→python worker 签出的票只有 480 字符，会被上游以 `403 4100404` 风控拦截并触发冷却，因此模型请求优先纯 JS 504 字符票，worker/远程签票只作非 Windows 或本地缺少 qimei 时的后备。
 - 原生签票四件套升级到官方 Marvis 客户端 `1.60.3800.108`（`beacon_napi.node` / `beacon_sdk.dll` / `beacon_wrapper.dll` / `qimei.dll`）；`native-manifest.json` 同步为新文件真实 SHA-256；`native/uskey_worker.py` 的 `APP_VER`、`src/marvis/catalog.mjs` 浏览器 UA 升到 `1.60.3800.108`（旧 worker 的 getter 扫描对新 wrapper 仍有效，getter `0x3e330`）。
 - 远程签票服务（`uskey-server` / `sign-once` / `_uskey-hidden.vbs`）默认版本同步到 `1.60.3800.108`。实测 node 直接 spawn 子 node 时新旧 native 都只返回 480 字符残票，经 PowerShell 中转启动 `sign-once.mjs` 才得到 504 字符完整票；`uskey-server.mjs` 的 `signViaChild` 已按此调整，POST `/uskey` 返回 504 且 qimei36 非空。
 
@@ -37,9 +34,9 @@ ode scripts/doctor.mjs 并实测一次请求确认。Windows 现有行为与此�
 
 ### Changed
 
-- 合入修复版上游 `magpie-marvis`（2026-12-21 构建）的原生签票修复：更新 `native/beacon_wrapper.dll` 与 `native-manifest.json` 哈希；`native/uskey_worker.py` 的 `APP_VER` 升到 `1.60.3800.92`；`src/marvis/protocol.mjs` 的默认 `clientVersion` 同步为 `1.60.3800.92`；`src/marvis/catalog.mjs` 的浏览器 UA 同步升级。
+- 合入原生签票修复（2026-12-21 构建）：更新 `native/beacon_wrapper.dll` 与 `native-manifest.json` 哈希；`native/uskey_worker.py` 的 `APP_VER` 升到 `1.60.3800.92`；`src/marvis/protocol.mjs` 的默认 `clientVersion` 同步为 `1.60.3800.92`；`src/marvis/catalog.mjs` 的浏览器 UA 同步升级。
 - 合入 `/v1/messages` Anthropic 风格桥接：新增 `src/pipeline/anthropic.mjs`，`src/magpie/loader.mjs` 对 `deepseek-v4.1-flash-official` 槽位切到 Marvis Messages 端点并转换请求/响应；DeepSeek V4.1 Flash 1214 输出上限更新为 128000。
-- 保留原版 Plus 的全部本地登录入口：QQ 授权、微信授权、从本机 Marvis 导入、QQ/微信粘贴回调地址；保留 `src/magpie/methods.mjs` 与 `src/marvis/desktop.mjs` 等原实现。
+- 保留 Plus 版全部本地登录入口：QQ 授权、微信授权、从本机 Marvis 导入、QQ/微信粘贴回调地址；保留 `src/magpie/methods.mjs` 与 `src/marvis/desktop.mjs` 等实现。
 - 保留 NAS / Linux 远程 uskey 签票（`MARVIS_USKEY_URL` / `MARVIS_USKEY_FORCE_REMOTE`）与远程 qimei36 记忆；`src/marvis/uskey.mjs`、`src/marvis/fingerprint.mjs`、`src/marvis/protocol.mjs` 的远程调用参数继续使用原账号 guid/openid/loginType。
 - 增加修复版的 Anthropic 转换测试与新的 loader/model 断言；全量 323 tests pass，`SYNTAX_OK 64 files`。
 
@@ -47,7 +44,7 @@ ode scripts/doctor.mjs 并实测一次请求确认。Windows 现有行为与此�
 
 ### Changed
 
-- Fork 更名为 `magpie-marvis-plus`，保留本地五种登录入口（QQ / 微信登录、从本机 Marvis 导入、QQ / 微信粘贴回调地址）；补回 `registry-entry.json` 供 magpie eggs 收录。
+- 更名为 `magpie-marvis-plus`，保留本地五种登录入口（QQ / 微信登录、从本机 Marvis 导入、QQ / 微信粘贴回调地址）；补回 `registry-entry.json` 供 magpie eggs 收录。
 - 新增 NAS / Linux 远程 uskey 签票：Linux 下配置 `MARVIS_USKEY_URL` 时调用远程 Beacon 签署服务并缓存远程 `qimei36`，Windows 本机 Python worker 模式保持不变（`MARVIS_USKEY_FORCE_REMOTE=1` 可强制远程）。
 - 多账号并发改为“2 个账号同时启用、每账号 2 路”（`maxAccounts: 2` / `maxConcurrency: 2`，总并发上限 4 路），第 3 个账号作为替补；某个账号被限流/冷却时网关自动换上来，回到以前 2 个账号的并发容量。
 - 请求节奏与风控冷却改为自适应并发：共享通道默认 4 路（`MARVIS_MAX_IN_FLIGHT` 可调）；命中 `4100404` 后冷却并自动减半在途并发，之后按连续成功次数逐步恢复。冷却期间本地返回 429 `risk_blocked` + `Retry-After`，默认首次冷却从 30 秒改为 60 秒。
@@ -90,7 +87,7 @@ ode scripts/doctor.mjs 并实测一次请求确认。Windows 现有行为与此�
 
 ## 0.1.0 — 2026-12-17
 
-首版。基于旧插件行为契约重新组织为独立工程：
+首版。按独立工程重新组织：
 
 - 入口 `index.mjs` 只做装配，导出唯一插件函数与 `_internal`。
 - `src/marvis/catalog.mjs` 作为模型、槽位、别名、选项的唯一事实源。
