@@ -20,6 +20,7 @@ import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
 import {
   ANTHROPIC_VERSION,
   messagesUrlFor,
+  openAiCompletionToSse,
   toAnthropicRequest,
   translateMessagesResponse,
   usesMessagesEndpoint,
@@ -29,6 +30,7 @@ import {
   errorResponse,
   signInExpiredResponse,
   modelUnavailableResponse,
+  upstreamRpcResponse,
   CONTENT_FILTER_HINT,
   RISK_BLOCK_HINT,
 } from "../pipeline/error-map.mjs"
@@ -55,6 +57,28 @@ function cooldownResponse(remainingMs) {
 
 function hasModelId(value) {
   return value != null && String(value) !== ""
+}
+
+/** Stable, cheap signature for a prepared request body, used only for the short-lived RPC fallback memory. */
+function payloadSignature(text) {
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`
+}
+
+/** The same prepared request without `stream` (the Anthropic bridge then omits the field), or null for non-JSON. */
+function withoutStreamFlag(raw) {
+  try {
+    const json = JSON.parse(raw)
+    if (!json || typeof json !== "object" || Array.isArray(json)) return null
+    delete json.stream
+    return JSON.stringify(json)
+  } catch {
+    return null
+  }
 }
 
 /** Extract the credentials the model gateway expects from the stored auth object. */
@@ -129,6 +153,27 @@ export function loaderHook(input, options = {}, deps = {}) {
     }
     return requestGate.noteRisk(undefined, retryAfterMs)
   }
+  // A stream attempt answered with upstream RPC 5104002 marks this exact body as stream-intolerant
+  // for a short while, so the host's own retries go straight to the non-stream lane instead of
+  // multiplying upstream calls (stream + fallback on every try).
+  const rpcStreamRefused = new Map()
+  const RPC_STREAM_REFUSED_TTL_MS = 180_000
+  const RPC_STREAM_REFUSED_MAX = 16
+  const markRpcStreamRefused = (key) => {
+    const now = Date.now()
+    for (const [entry, until] of rpcStreamRefused) if (until <= now) rpcStreamRefused.delete(entry)
+    rpcStreamRefused.set(key, now + RPC_STREAM_REFUSED_TTL_MS)
+    while (rpcStreamRefused.size > RPC_STREAM_REFUSED_MAX) {
+      rpcStreamRefused.delete(rpcStreamRefused.keys().next().value)
+    }
+  }
+  const rpcStreamRefusedNow = (key) => {
+    const until = rpcStreamRefused.get(key)
+    if (until === undefined) return false
+    if (until > Date.now()) return true
+    rpcStreamRefused.delete(key)
+    return false
+  }
   return async (getAuth) => {
     const auth = await getAuth()
     const creds = credsOf(auth)
@@ -140,6 +185,7 @@ export function loaderHook(input, options = {}, deps = {}) {
       apiKey: "placeholder",
       fetch: async (target, init) => {
         const firstLine = firstLineOption(input, options)
+        const legacyBridge = process.env.MARVIS_LEGACY_MESSAGES_BRIDGE === "1"
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
 
         // Non-completion requests pass through untouched; upstream has no /models endpoint.
@@ -173,7 +219,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           )
         }
         // Every upstream attempt signs a fresh one-shot uskey.
-        const callUpstream = async (payload) => {
+        const callUpstream = async (payload, { wantStream = wantsStream } = {}) => {
           if (slotOf) {
             slot = await slotOf()
           } else {
@@ -199,10 +245,11 @@ export function loaderHook(input, options = {}, deps = {}) {
                 /* non-JSON payload signs with the default slot */
               }
               headers = await llmHeaders(creds, { scene: "agent_chat", agentTag: "main", model })
-              // deepseek-v4.1-flash-official works through Marvis' Anthropic-style
-              // /v1/messages endpoint with the local 504-char native uskey; the old
-              // /v1/chat/completions path rejects that ticket with 4100404.
+              // Default: new MarvisExt protocol (504-char pure-JS uskey, loginType 6, reqScene 0)
+              // calls the model gateway directly on /v1/chat/completions. The legacy Anthropic
+              // /v1/messages bridge is kept only for regression tests behind an explicit switch.
               if (
+                legacyBridge &&
                 parsedPayload &&
                 typeof parsedPayload === "object" &&
                 !Array.isArray(parsedPayload) &&
@@ -225,7 +272,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             if (messagesBridge && upstreamRes.ok) {
               return await translateMessagesResponse(upstreamRes, {
                 model: DISPLAY_BY_SLOT[canonicalModelId(bridgeModel)] ?? bridgeModel,
-                wantsStream,
+                wantsStream: wantStream,
               })
             }
             return upstreamRes
@@ -264,6 +311,48 @@ export function loaderHook(input, options = {}, deps = {}) {
 
         let requestedModel = null
         let wantsStream = false
+        let bridgedSlot = false
+
+        const callFailureResponse = (err) => {
+          if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
+          if (err instanceof HeaderUnavailable) {
+            return errorResponse(503, "header_unavailable", `请求头构造失败：${err.message}`)
+          }
+          return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${redactText(err?.message ?? err)}`)
+        }
+
+        /** A real successful answer; a stream client gets real OpenAI SSE chunks synthesized from a JSON completion. */
+        const finishSuccess = async (res) => {
+          requestGate.noteSuccess()
+          const contentType = res.headers.get("content-type") ?? ""
+          if (wantsStream && bridgedSlot && !/text\/event-stream/i.test(contentType)) {
+            let completion = null
+            try {
+              const rewritten = await rewriteServedModelResponse(res, requestedModel, false)
+              completion = JSON.parse(await rewritten.text())
+            } catch {
+              completion = null
+            }
+            if (!completion || typeof completion !== "object" || !Array.isArray(completion.choices)) {
+              finish(null)
+              return errorResponse(
+                502,
+                "rpc_fallback_unreadable",
+                "上游非流式重试返回了无法识别的响应，无法转换为 OpenAI 流式分片。",
+              )
+            }
+            const sse = openAiCompletionToSse(completion, { model: requestedModel ?? completion.model })
+            return finish(
+              new Response(sse, {
+                status: 200,
+                headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+              }),
+              { keep: true },
+            )
+          }
+          const rewritten = await rewriteServedModelResponse(res, requestedModel, wantsStream)
+          return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
+        }
 
         // 403 fallback: replace the system first line with the configured text and retry once.
         const retryWithFallbackFirstLine = async (json) => {
@@ -310,6 +399,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             wantsStream = json.stream === true
             const rawModel = typeof json.model === "string" && json.model.trim() !== "" ? json.model : null
             const canonical = canonicalModelId(json.model)
+            bridgedSlot = legacyBridge && usesMessagesEndpoint(canonical)
             const displayModel = Object.prototype.hasOwnProperty.call(DISPLAY_BY_SLOT, canonical)
               ? DISPLAY_BY_SLOT[canonical]
               : null
@@ -355,22 +445,24 @@ export function loaderHook(input, options = {}, deps = {}) {
           return modelUnavailableResponse(unavailableModel, DISPLAY_BY_SLOT[DEFAULT_MODEL] ?? DEFAULT_MODEL)
         }
 
+        const streamKey = bridgedSlot && wantsStream && typeof body === "string" ? payloadSignature(body) : null
+        const nonStreamBody = streamKey !== null ? withoutStreamFlag(body) : null
+        const rememberedNonStream =
+          streamKey !== null && nonStreamBody !== null && rpcStreamRefusedNow(streamKey) ? nonStreamBody : null
+        const primaryBody = rememberedNonStream ?? body
+
         let response
         try {
-          response = await callUpstream(body)
+          response = await callUpstream(primaryBody, {
+            wantStream: rememberedNonStream !== null ? false : wantsStream,
+          })
         } catch (err) {
-          if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
-          if (err instanceof HeaderUnavailable) {
-            return errorResponse(503, "header_unavailable", `请求头构造失败：${err.message}`)
-          }
-          return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${redactText(err?.message ?? err)}`)
+          return callFailureResponse(err)
         }
 
         if (response.ok) {
-          requestGate.noteSuccess()
           // The slot stays taken until the response body ends: one streaming answer is one request.
-          const rewritten = await rewriteServedModelResponse(response, requestedModel, wantsStream)
-          return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
+          return await finishSuccess(response)
         }
 
         // Error path only: read the error body to classify it; successful bodies are never read here.
@@ -399,6 +491,31 @@ export function loaderHook(input, options = {}, deps = {}) {
               }
             }
             return finish(errorResponse(403, "content_filtered", CONTENT_FILTER_HINT))
+          }
+          case "upstream_rpc": {
+            // Only the bridged slot's streaming attempt is degraded, and only once: resend the exact
+            // same semantic request without `stream`, never trimming system or tools. The host's own
+            // retries of this body go straight to the non-stream lane through rpcStreamRefused.
+            if (rememberedNonStream === null && bridgedSlot && wantsStream && nonStreamBody !== null) {
+              markRpcStreamRefused(streamKey)
+              finish(null)
+              let retry
+              try {
+                retry = await callUpstream(nonStreamBody, { wantStream: false })
+              } catch (err) {
+                finish(null)
+                return callFailureResponse(err)
+              }
+              if (retry.ok) return await finishSuccess(retry)
+              const failure = await classifyErrorResponse(retry)
+              finish(null)
+              if (failure.kind === "risk_blocked") {
+                return finish(riskBlockedResponse(failure.text, retryAfterMsOf(retry.headers.get("retry-after"))))
+              }
+              if (failure.kind === "auth_expired") return finish(signInExpiredResponse())
+              return finish(upstreamRpcResponse(retry.status, redactText(failure.text.slice(0, 1000))))
+            }
+            return finish(upstreamRpcResponse(response.status, redactText(text.slice(0, 1000))))
           }
           default: {
             // The error body was decoded above; strip original body-coding headers before returning plain text.

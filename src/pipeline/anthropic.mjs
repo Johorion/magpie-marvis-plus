@@ -374,6 +374,57 @@ export function anthropicToOpenAi(json, { model } = {}) {
   return out
 }
 
+/**
+ * Render a real OpenAI chat.completion object as an OpenAI chat.completion.chunk SSE stream.
+ * Used when a stream request falls back to a non-stream upstream retry: every content, reasoning
+ * and tool-call fragment comes from that real completion, never from synthesized text.
+ */
+export function openAiCompletionToSse(completion, { model } = {}) {
+  const choice = Array.isArray(completion?.choices) ? completion.choices[0] ?? {} : {}
+  const message = choice?.message && typeof choice.message === "object" ? choice.message : {}
+  const id = String(completion?.id ?? "chatcmpl-marvis")
+  const created = Number.isFinite(Number(completion?.created)) ? Number(completion.created) : Math.floor(Date.now() / 1000)
+  const servedModel = String(model ?? completion?.model ?? "")
+  const usage = completion?.usage && typeof completion.usage === "object" ? completion.usage : null
+  const frames = []
+  const push = (delta, finishReason = null, withUsage = false) => {
+    const chunk = {
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model: servedModel,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+    }
+    if (withUsage && usage) chunk.usage = usage
+    frames.push("data: " + JSON.stringify(chunk) + "\n\n")
+  }
+  push({ role: "assistant", content: "" })
+  if (typeof message.reasoning_content === "string" && message.reasoning_content !== "") {
+    push({ reasoning_content: message.reasoning_content })
+  }
+  if (typeof message.content === "string" && message.content !== "") {
+    push({ content: message.content })
+  }
+  const calls = Array.isArray(message.tool_calls) ? message.tool_calls : []
+  calls.forEach((call, index) => {
+    const fn = call?.function && typeof call.function === "object" ? call.function : {}
+    push({
+      tool_calls: [
+        {
+          index,
+          id: String(call?.id ?? `toolu_${index}`),
+          type: "function",
+          function: { name: String(fn.name ?? ""), arguments: String(fn.arguments ?? "") },
+        },
+      ],
+    })
+  })
+  const finishReason = choice?.finish_reason ?? (calls.length > 0 ? "tool_calls" : "stop")
+  push({}, finishReason, true)
+  frames.push("data: [DONE]\n\n")
+  return frames.join("")
+}
+
 // ── Anthropic SSE -> OpenAI SSE ───────────────────────────────────────────────
 
 const ANTHROPIC_EVENTS = new Set([

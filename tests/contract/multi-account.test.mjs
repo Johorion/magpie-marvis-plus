@@ -87,7 +87,7 @@ test("three accounts on one plugin instance keep distinct openid/guid/loginType/
       const h = sentByOpenid.get(acct.metadata.openid)
       assert.ok(h, `missing request for ${acct.metadata.openid}`)
       assert.equal(h["Ual-Access-Guid"], acct.metadata.guid)
-      assert.equal(h["Ual-Access-Login-Type"], acct.metadata.loginType)
+      assert.equal(h["Ual-Access-Login-Type"], "6")
       assert.equal(h["Ual-Access-Access-Token"], acct.access)
       const ext = JSON.parse(h["Ual-Access-MarvisExt"])
       assert.equal(ext.guid, acct.metadata.guid)

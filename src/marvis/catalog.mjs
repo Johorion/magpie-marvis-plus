@@ -26,7 +26,7 @@ export const LOGIN_TYPE = Object.freeze({ QC: "1", WX: "2" })
 export const CLIENT = "AsyncOpenAI/Python 2.32.0"
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-  "Marvis/1.60.3800.92 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36"
+  "Marvis/1.60.3800.108 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36"
 
 export const REFRESH_LEAD_MS = 5 * 60_000
 export const DEFAULT_OUTPUT_TOKENS = 32_000

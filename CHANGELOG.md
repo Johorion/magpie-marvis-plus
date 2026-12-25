@@ -2,6 +2,22 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.2 — 2026-12-25
+
+### Changed
+
+- 模型网关协议升级到 pigman18 0.4.x 新形状：`Ual-Access-MarvisExt` 字段顺序 `qimei36, osVersion, guid, uskey, nonce, reqScene(0), taskType(user), clientVersion(1.60.3800.870 Agent 版本), clientPlatform(Windows), clientPlatformVersion(1.60.3800.108), isIoa(false)`；`Ual-Access-Login-Type` 聊天恒为 `"6"`，新增 `Ual-Access-Requestid` 与 `X-Stainless-Retry-Count: 0`；qimei36 为真实 36 位 hex（本机 `beacon_napi.node` 单参数 `init(agentVersion)` + `getQimei()` 懒加载）。模型 ID/列表保持不变（`deepseek-v4.1-flash-1214`、`hy4-flash`、`qwen3.8-27b` 等）。
+- 模型请求默认直连 `/v1/chat/completions`，不再走 Anthropic `/v1/messages` 桥；旧桥实现仅保留在 `MARVIS_LEGACY_MESSAGES_BRIDGE=1` 回归开关后。上游 `5104002` 的根因是旧请求形状，不是 DLL。
+- `src/marvis/local-uskey.mjs` 引入纯 JS 本地 uskey 签名（移植自 pigman18，504 字符并绑定本次 busInfo）；实测 node→python worker 签出的票只有 480 字符，会被上游以 `403 4100404` 风控拦截并触发冷却，因此模型请求优先纯 JS 504 字符票，worker/远程签票只作非 Windows 或本地缺少 qimei 时的后备。
+- 原生签票四件套升级到官方 Marvis 客户端 `1.60.3800.108`（`beacon_napi.node` / `beacon_sdk.dll` / `beacon_wrapper.dll` / `qimei.dll`）；`native-manifest.json` 同步为新文件真实 SHA-256；`native/uskey_worker.py` 的 `APP_VER`、`src/marvis/catalog.mjs` 浏览器 UA 升到 `1.60.3800.108`（旧 worker 的 getter 扫描对新 wrapper 仍有效，getter `0x3e330`）。
+- 远程签票服务（`uskey-server` / `sign-once` / `_uskey-hidden.vbs`）默认版本同步到 `1.60.3800.108`。实测 node 直接 spawn 子 node 时新旧 native 都只返回 480 字符残票，经 PowerShell 中转启动 `sign-once.mjs` 才得到 504 字符完整票；`uskey-server.mjs` 的 `signViaChild` 已按此调整，POST `/uskey` 返回 504 且 qimei36 非空。
+
+### Fixed
+
+- 上游 Marvis HTTP 500（`5104002`「服务端依赖RPC接口报错」）不再原样透出：`src/pipeline/error-map.mjs` 新增独立分类 `upstream_rpc`（不触发 `4100404` 风控冷却，401/403/404/风险码的既有优先级不变），返回可读错误并保留上游原始状态与响应体摘录。
+- 对 Anthropic `/v1/messages` 桥接槽位的流式请求，遇到 `5104002` 时插件自动去掉 `stream`（同一份 system/tools/messages，不删内容、不伪造结果）并经请求门禁重发一次；非流式成功结果由 `openAiCompletionToSse` 转成真实 OpenAI SSE 分片（role/delta/finish_reason/usage/`[DONE]`），公开模型 ID 回显不变。同一 body 的宿主重试在 180 秒内直接走非流式，避免与宿主重试叠乘。
+- 新增对应离线单测并同步新协议断言；全量 332 tests pass，`SYNTAX_OK 65 files`。真机验证经本地网关 `marvis/deepseek-v4.1-flash-1214` 非流式 200（约 1.26s）、流式 200（约 1.54s）。
+
 ## 0.3.1 — 2026-12-21
 
 ### Changed

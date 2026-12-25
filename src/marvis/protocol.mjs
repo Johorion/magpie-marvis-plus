@@ -1,16 +1,29 @@
-// Marvis upstream wire protocol: request headers and signing.
+// Marvis upstream wire protocol: request headers and signing (aligned with Marvis 1.60.3800.x).
 //
 // Two upstream surfaces with two different auth schemes:
-//   /v1/chat/completions  model gateway: Ual-Access-* identity headers + MarvisExt (uskey).
+//   /v1/chat/completions  model gateway: Ual-Access-* identity headers + MarvisExt (504-char uskey).
 //                         No UAL signature headers here.
 //   /v3/*                 business APIs: md5(query + timestamp + accessKey + nonce).
 //
 // Model gateway UA must be the Marvis agent UA (CLIENT); other UAs are blocked by risk control.
+// Chat requests always use Ual-Access-Login-Type "6"; the account's QQ/WeChat OAuth type (1/2)
+// belongs to /v3 business endpoints only.
 
 import { createHash, randomUUID } from "node:crypto"
 import { ACCESS_KEY, BASE, BROWSER_UA, BUSINESS_ID, CLIENT } from "./catalog.mjs"
-import { qimei36, uskeyOf } from "./fingerprint.mjs"
+import {
+  qimei36,
+  uskeyOf,
+  clientVersion,
+  clientPlatformVersion,
+  osVersion,
+} from "./fingerprint.mjs"
 import { mintAvailable, mintError, mintUskey } from "./uskey.mjs"
+
+const CHAT_LOGIN_TYPE = "6"
+const DEFAULT_REQ_SCENE = 0
+const DEFAULT_TASK_TYPE = "user"
+const DEFAULT_CLIENT_PLATFORM = "Windows"
 
 /** Build bus_info in the exact field order the signing DLL expects. */
 export function clientBusInfo({
@@ -33,33 +46,40 @@ export function clientBusInfo({
   ].join("&")
 }
 
-/** Compact JSON for Ual-Access-MarvisExt; field order is significant. */
-export function marvisExt(acct, ctx = {}) {
-  const qimei = qimei36()
-  const nonce = ctx.nonce ?? randomUUID()
-  return JSON.stringify({
-    ...(qimei ? { qimei36: qimei } : {}),
-    osVersion: "Windows-10-10.0.26200",
+/**
+ * Compact JSON for Ual-Access-MarvisExt; field order is significant:
+ * qimei36, osVersion, guid, uskey, nonce, reqScene, taskType, clientVersion,
+ * clientPlatform, clientPlatformVersion, [subScene], isIoa.
+ */
+export function marvisExt(acct = {}, ctx = {}) {
+  const ext = {
+    qimei36: ctx.qimei36 ?? qimei36(),
+    osVersion: ctx.osVersion ?? osVersion(),
     guid: acct.guid ?? "",
     uskey: ctx.uskey ?? uskeyOf(BUSINESS_ID),
-    nonce,
-    reqScene: 1,
-    taskType: "user",
-    clientVersion: acct.clientVersion ?? "1.60.3800.92",
-    isIoa: false,
-  })
+    nonce: ctx.nonce ?? randomUUID(),
+    reqScene: ctx.reqScene ?? DEFAULT_REQ_SCENE,
+    taskType: ctx.taskType ?? DEFAULT_TASK_TYPE,
+    clientVersion: acct.clientVersion ?? ctx.clientVersion ?? clientVersion(),
+    clientPlatform: ctx.clientPlatform ?? DEFAULT_CLIENT_PLATFORM,
+    clientPlatformVersion: ctx.clientPlatformVersion ?? clientPlatformVersion(),
+  }
+  const subScene = String(ctx.subScene ?? "").trim()
+  if (subScene) ext.subScene = subScene
+  ext.isIoa = Boolean(ctx.isIoa)
+  return JSON.stringify(ext)
 }
 
 function headerUnavailable(detail) {
   const reason = String(detail || "未探测").trim()
   return new Error(
     `无法生成模型请求头：本机 uskey 签名不可用（${reason}）。` +
-      "请检查 native/ 动态库与 native-manifest.json 是否完整。",
+      "请检查 native/ 动态库、native-manifest.json 与 qimei36 是否完整。",
   )
 }
 
 /**
- * Full model gateway request headers. Each call mints a fresh uskey ticket; when native
+ * Full model gateway request headers. Each call mints a fresh 504-char uskey ticket; when
  * signing is unavailable this throws instead of sending a random uskey.
  *
  * @param {{ openid: string, accessToken: string, guid: string, loginType?: string, clientVersion?: string }} acct
@@ -77,6 +97,9 @@ export async function llmHeaders(acct, opts = {}) {
     scene: opts.scene ?? "agent_chat",
     model: opts.model ?? "main-auto",
     nonce,
+    reqScene: DEFAULT_REQ_SCENE,
+    taskType: DEFAULT_TASK_TYPE,
+    clientPlatform: DEFAULT_CLIENT_PLATFORM,
   }
 
   let available = false
@@ -107,15 +130,16 @@ export async function llmHeaders(acct, opts = {}) {
     "X-Stainless-Runtime": "CPython",
     "X-Stainless-Runtime-Version": "3.11.9",
     "X-Stainless-Async": "async:asyncio",
-    "X-Stainless-Raw-Response": "true",
+    "X-Stainless-Retry-Count": "0",
     Authorization: "Bearer placeholder",
     "Ual-Access-Openid": acct.openid,
     "Ual-Access-Access-Token": acct.accessToken,
-    "Ual-Access-Login-Type": acct.loginType ?? "1",
+    "Ual-Access-Login-Type": CHAT_LOGIN_TYPE,
     "Ual-Access-Guid": acct.guid ?? "",
+    "Ual-Access-Requestid": responseId,
     "Marvis-AgentTag": ctx.agentTag,
-    "Marvis-Conversation-ID": ctx.conversationId,
-    "Marvis-Response-ID": ctx.responseId,
+    "Marvis-Conversation-ID": conversationId,
+    "Marvis-Response-ID": responseId,
     "Marvis-Scene": ctx.scene,
     "Marvis-Protocol-Version": "1000",
     "X-Device-GUID": acct.guid ?? "",

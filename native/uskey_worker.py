@@ -14,7 +14,7 @@ import ctypes, json, os, struct, sys
 
 NATIVE = os.environ.get("MARVIS_NATIVE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)))
 APP_KEY = b"0WIN06Y06DKV1IUQ"
-APP_VER = b"1.60.3800.92"   # 提取 DLL 时的客户端版本；升级客户端后需同步更新
+APP_VER = b"1.60.3800.108"   # 提取 DLL 时的客户端版本；升级客户端后需同步更新
 OUT_LEN = 4096
 
 _state = {"dll": None, "ctx": 0, "getter": 0, "err": ""}

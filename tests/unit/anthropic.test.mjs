@@ -9,6 +9,7 @@ import {
   anthropicToOpenAi,
   isAnthropicMessage,
   messagesUrlFor,
+  openAiCompletionToSse,
   toAnthropicRequest,
   translateMessagesResponse,
   usesMessagesEndpoint,
@@ -356,4 +357,43 @@ test("translateMessagesResponse: event-stream Anthropic SSE is converted", async
   const events = parseSse(await out.text())
   assert.equal(events[events.length - 1], "[DONE]")
   assert.ok(events.some((c) => c?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name === "get_weather"))
+})
+
+test("openAiCompletionToSse renders a real completion with tool calls, usage and [DONE]", () => {
+  const completion = {
+    id: "chatcmpl-real",
+    object: "chat.completion",
+    created: 1700000000,
+    model: DISPLAY,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "toolu_1",
+              type: "function",
+              function: { name: "get_weather", arguments: '{"city":"Shanghai"}' },
+            },
+          ],
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
+    usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+  }
+  const frames = openAiCompletionToSse(completion).split(/\r?\n/).filter((line) => line.startsWith("data: "))
+  assert.equal(frames[frames.length - 1], "data: [DONE]")
+  const chunks = frames.slice(0, -1).map((line) => JSON.parse(line.slice(6)))
+  assert.equal(chunks[0].choices[0].delta.role, "assistant")
+  assert.equal(chunks[0].model, DISPLAY)
+  const call = chunks.find((chunk) => chunk.choices[0].delta.tool_calls)
+  assert.equal(call.choices[0].delta.tool_calls[0].function.name, "get_weather")
+  assert.equal(call.choices[0].delta.tool_calls[0].function.arguments, '{"city":"Shanghai"}')
+  const final = chunks[chunks.length - 1]
+  assert.equal(final.choices[0].finish_reason, "tool_calls")
+  assert.deepEqual(final.usage, completion.usage)
+  assert.ok(!chunks.some((chunk) => chunk.choices[0].delta.content), "no invented text for a tool-call-only answer")
 })

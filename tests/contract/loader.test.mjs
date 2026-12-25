@@ -1,4 +1,7 @@
 // Loader contract: all upstream traffic mocked; uskey ticket minting replaced by an offline double.
+// The legacy /v1/messages bridge suite runs behind its explicit compatibility switch; production
+// defaults to the new MarvisExt protocol on /v1/chat/completions.
+process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "1"
 
 import test, { beforeEach } from "node:test"
 import assert from "node:assert/strict"
@@ -773,11 +776,11 @@ test("403 illegal request maps to content_filtered; no system text means no retr
   }
 })
 
-test("429/500/503 and non-filter 403 pass through with status, body and content-type", async () => {
+test("429/generic 500/503 and non-filter 403 pass through with status, body and content-type", async () => {
   const cases = [
     [429, "rate limited", "text/plain"],
     [429, "", "text/plain"],
-    [500, JSON.stringify({ code: 5104002, msg: "RPC error" }), "application/json"],
+    [500, JSON.stringify({ code: 500, msg: "internal error" }), "application/json"],
     [503, "upstream unavailable", "text/plain"],
     [403, JSON.stringify({ code: 403, msg: "forbidden" }), "application/json"],
   ]
@@ -1553,6 +1556,188 @@ test("bridged slot: Anthropic SSE (text/event-stream) is converted to OpenAI SSE
     const final = payloads[payloads.length - 1]
     assert.equal(final.choices[0].finish_reason, "tool_calls")
     assert.deepEqual(final.usage, { prompt_tokens: 165, completion_tokens: 16, total_tokens: 181 })
+  } finally {
+    s.restore()
+  }
+})
+
+// ── upstream RPC 5104002 fallback ────────────────────────────────────────
+
+const RPC_500 = { code: 5104002, msg: "服务端依赖RPC接口报错:RPC调用报错" }
+
+function openAiChunksOf(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data: ") && !line.includes("[DONE]"))
+    .map((line) => JSON.parse(line.slice(6)))
+}
+
+function rpcFallbackRequest() {
+  return requestFor(DISPLAY, true, {
+    max_tokens: 512,
+    messages: [
+      { role: "system", content: "SYSTEM-KEEP\nsecond line" },
+      { role: "user", content: "ping" },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "get_weather",
+          description: "look up weather",
+          parameters: { type: "object", properties: { city: { type: "string" } } },
+        },
+      },
+    ],
+  })
+}
+
+test("bridged stream request on upstream 5104002 retries once without stream and synthesizes SSE from the real JSON answer", async () => {
+  const anthropicJson = JSON.stringify({
+    id: "msg_rpc_ok",
+    type: "message",
+    role: "assistant",
+    model: SLOT,
+    content: [
+      { type: "thinking", thinking: "real reasoning" },
+      { type: "text", text: "real answer" },
+    ],
+    stop_reason: "end_turn",
+    usage: { input_tokens: 10, output_tokens: 4 },
+  })
+  const s = stubGlobalFetch(() => {
+    if (s.calls.length === 1) return upstreamError(500, RPC_500)
+    return new Response(anthropicJson, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } })
+  })
+  try {
+    const req = rpcFallbackRequest()
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get("content-type"), "text/event-stream; charset=utf-8")
+    assert.equal(s.calls.length, 2, "one stream attempt plus one non-stream fallback")
+    const first = sentJson(s.calls[0])
+    const second = sentJson(s.calls[1])
+    assert.equal(first.stream, true)
+    assert.ok(!("stream" in second), "the fallback removes stream entirely")
+    assert.equal(second.system, first.system, "system prompt is untouched")
+    assert.deepEqual(second.tools, first.tools, "tools are untouched")
+    assert.deepEqual(second.messages, first.messages)
+    assert.equal(second.max_tokens, first.max_tokens)
+    assert.equal(s.calls[0].url, MESSAGES_URL)
+    assert.equal(s.calls[1].url, MESSAGES_URL)
+    assert.equal(sentHeaders(s.calls[1]).get("anthropic-version"), "2023-06-01")
+    const text = await res.text()
+    assert.ok(text.includes("data: [DONE]"))
+    const chunks = openAiChunksOf(text)
+    assert.ok(chunks.length >= 4)
+    for (const chunk of chunks) {
+      assert.equal(chunk.object, "chat.completion.chunk")
+      assert.equal(chunk.model, DISPLAY, "synthesized chunks echo the public model id")
+    }
+    assert.equal(chunks[0].choices[0].delta.role, "assistant")
+    assert.equal(chunks.map((c) => c.choices[0].delta.content ?? "").join(""), "real answer")
+    assert.equal(chunks.map((c) => c.choices[0].delta.reasoning_content ?? "").join(""), "real reasoning")
+    const final = chunks[chunks.length - 1]
+    assert.equal(final.choices[0].finish_reason, "stop")
+    assert.deepEqual(final.usage, { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 })
+  } finally {
+    s.restore()
+  }
+})
+
+test("bridged stream fallback keeps real tool calls and finish_reason when the non-stream answer is tool_use", async () => {
+  const anthropicJson = JSON.stringify({
+    id: "msg_rpc_tool",
+    type: "message",
+    role: "assistant",
+    model: SLOT,
+    content: [{ type: "tool_use", id: "toolu_rpc", name: "get_weather", input: { city: "Shanghai" } }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 20, output_tokens: 9 },
+  })
+  const s = stubGlobalFetch(() => {
+    if (s.calls.length === 1) return upstreamError(500, RPC_500)
+    return new Response(anthropicJson, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } })
+  })
+  try {
+    const req = rpcFallbackRequest()
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    const chunks = openAiChunksOf(await res.text())
+    const toolStart = chunks.find((c) => c.choices[0].delta.tool_calls?.[0]?.id === "toolu_rpc")
+    assert.ok(toolStart, "tool call is delivered as an OpenAI tool_calls delta")
+    assert.equal(toolStart.choices[0].delta.tool_calls[0].function.name, "get_weather")
+    assert.deepEqual(JSON.parse(toolStart.choices[0].delta.tool_calls[0].function.arguments), { city: "Shanghai" })
+    assert.equal(chunks[chunks.length - 1].choices[0].finish_reason, "tool_calls")
+    assert.ok(!chunks.some((c) => c.choices[0].delta.content), "no invented text for a tool-only answer")
+  } finally {
+    s.restore()
+  }
+})
+
+test("bridged stream request: a failed non-stream fallback keeps the retry status and raw body as readable upstream_rpc", async () => {
+  const gate = createRequestGate({ minIntervalMs: 0 })
+  const retryBody = JSON.stringify({ code: 5104002, msg: "服务端依赖RPC接口报错:RPC调用报错", trace: "retry-2" })
+  const s = stubGlobalFetch(() => {
+    if (s.calls.length === 1) return upstreamError(500, { ...RPC_500, trace: "first" })
+    return new Response(retryBody, { status: 503, headers: { "content-type": "application/json" } })
+  })
+  try {
+    const desc = await loaderHook(inputFor(), {}, { requestGate: gate })(async () => FAKE_AUTH)
+    const req = requestFor(DISPLAY, true)
+    const res = await desc.fetch(req.url, req.init)
+    assert.equal(res.status, 503, "the failed fallback's own status is preserved")
+    assert.equal(res.headers.get("content-type"), "application/json")
+    const out = await res.json()
+    assert.equal(out.error.code, "upstream_rpc")
+    assert.ok(out.error.message.includes(retryBody), "the retry's original body is kept in the readable error")
+    assert.equal(s.calls.length, 2, "only one degraded retry, never a third plugin attempt")
+    assert.ok(!("stream" in sentJson(s.calls[1])))
+    assert.equal(gate.riskRemaining(), 0, "5104002 never arms the risk cooldown")
+    assert.equal(gate.snapshot().riskStreak, 0)
+  } finally {
+    s.restore()
+  }
+})
+
+test("upstream 5104002 without a bridged streaming request maps to readable upstream_rpc without retrying", async () => {
+  for (const [model, stream] of [[HY_DISPLAY, true], [DISPLAY, false]]) {
+    uskeyMock.__reset()
+    const s = stubGlobalFetch(() => upstreamError(500, RPC_500))
+    try {
+      const req = requestFor(model, stream)
+      const res = await (await loaderOf()).fetch(req.url, req.init)
+      assert.equal(res.status, 500)
+      assert.equal(res.headers.get("content-type"), "application/json")
+      const out = await res.json()
+      assert.equal(out.error.code, "upstream_rpc")
+      assert.match(out.error.message, /5104002/)
+      assert.ok(out.error.message.includes(JSON.stringify(RPC_500)))
+      assert.equal(s.calls.length, 1, `${model} stream=${stream} is not degraded`)
+    } finally {
+      s.restore()
+    }
+  }
+})
+
+test("host retries of the same stream body go straight to non-stream after the first 5104002 (no retry storm)", async () => {
+  const gate = createRequestGate({ minIntervalMs: 0 })
+  const s = stubGlobalFetch(() => upstreamError(500, RPC_500))
+  try {
+    const desc = await loaderHook(inputFor(), {}, { requestGate: gate })(async () => FAKE_AUTH)
+    const req = requestFor(DISPLAY, true)
+    const first = await desc.fetch(req.url, req.init)
+    assert.equal(first.status, 500)
+    assert.equal((await first.json()).error.code, "upstream_rpc")
+    assert.equal(s.calls.length, 2, "first host try: stream + one non-stream fallback")
+    assert.equal(sentJson(s.calls[0]).stream, true)
+    assert.ok(!("stream" in sentJson(s.calls[1])))
+    const second = await desc.fetch(req.url, req.init)
+    assert.equal(second.status, 500)
+    assert.equal((await second.json()).error.code, "upstream_rpc")
+    assert.equal(s.calls.length, 3, "the host's next try makes one non-stream call, not another two")
+    assert.ok(!("stream" in sentJson(s.calls[2])), "remembered body skips the failing stream lane")
+    assert.equal(gate.riskRemaining(), 0)
   } finally {
     s.restore()
   }

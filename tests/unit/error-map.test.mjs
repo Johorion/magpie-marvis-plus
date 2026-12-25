@@ -10,10 +10,13 @@ import {
   CONTENT_FILTER_PATTERN,
   CONTENT_FILTER_HINT,
   RISK_BLOCK_HINT,
+  UPSTREAM_RPC,
+  UPSTREAM_RPC_HINT,
   classifyUpstreamError,
   errorResponse,
   signInExpiredResponse,
   modelUnavailableResponse,
+  upstreamRpcResponse,
 } from "../../src/pipeline/error-map.mjs"
 
 test("classification: auth expiration by status or upstream code/text", () => {
@@ -58,7 +61,7 @@ test("classification: 403 content filter only with status 403 and filter wording
 test("classification: everything else passes through", () => {
   const cases = [
     [429, "rate limited"],
-    [500, '{"code":5104002,"msg":"RPC error"}'],
+    [500, '{"code":500,"msg":"boom"}'],
     [503, "service unavailable"],
     [502, "<html>bad gateway</html>"],
     [400, "invalid parameter"],
@@ -68,6 +71,44 @@ test("classification: everything else passes through", () => {
   for (const [status, text] of cases) {
     assert.equal(classifyUpstreamError(status, text), "passthrough", `${status} ${text}`)
   }
+})
+
+test("classification: upstream RPC 5104002 is its own non-risk, non-auth category", () => {
+  const rpcBody = JSON.stringify({ code: 5104002, msg: "服务端依赖RPC接口报错:RPC调用报错" })
+  assert.equal(classifyUpstreamError(500, rpcBody), "upstream_rpc")
+  assert.equal(classifyUpstreamError(500, "服务端依赖RPC接口报错"), "upstream_rpc")
+  assert.equal(classifyUpstreamError(500, "RPC调用报错"), "upstream_rpc")
+  assert.equal(classifyUpstreamError(500, "5104002"), "upstream_rpc")
+  assert.equal(UPSTREAM_RPC.test("5104002"), true)
+  assert.equal(UPSTREAM_RPC.test("5001"), false)
+})
+
+test("classification: existing auth, risk, model and filter priorities stay ahead of RPC wording", () => {
+  assert.equal(classifyUpstreamError(401, "5104002"), "auth_expired")
+  assert.equal(classifyUpstreamError(403, "4100404 风控拦截 5104002"), "risk_blocked")
+  assert.equal(classifyUpstreamError(404, "5104002"), "model_unavailable")
+  assert.equal(classifyUpstreamError(403, "非法请求 permission_error 5104002"), "content_filtered")
+})
+
+test("upstreamRpcResponse keeps the upstream status, readable hint and original body excerpt", async () => {
+  const raw = JSON.stringify({ code: 5104002, msg: "服务端依赖RPC接口报错:RPC调用报错" })
+  const res = upstreamRpcResponse(500, raw)
+  assert.equal(res.status, 500)
+  assert.equal(res.headers.get("content-type"), "application/json")
+  const body = await res.json()
+  assert.equal(body.error.type, "upstream_error")
+  assert.equal(body.error.code, "upstream_rpc")
+  assert.match(body.error.message, /5104002/)
+  assert.match(body.error.message, /RPC/)
+  assert.ok(body.error.message.includes(raw), "original upstream body is preserved in the message")
+  assert.equal(upstreamRpcResponse(502, "x").status, 502)
+  assert.equal(upstreamRpcResponse(0, "x").status, 500)
+  const long = "z".repeat(1500)
+  const message = (await upstreamRpcResponse(500, long).json()).error.message
+  assert.ok(message.includes("z".repeat(1000)))
+  assert.ok(!message.includes("z".repeat(1001)))
+  assert.match(UPSTREAM_RPC_HINT, /5104002/)
+  assert.match(UPSTREAM_RPC_HINT, /非流式/)
 })
 
 test("errorResponse builds the uniform JSON error envelope", async () => {

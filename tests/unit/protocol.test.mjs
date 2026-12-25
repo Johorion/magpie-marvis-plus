@@ -72,18 +72,19 @@ test("clientBusInfo fills empty strings with defaults and generates distinct non
   assert.notEqual(nonceA, nonceB)
 })
 
-test("marvisExt compact JSON has the required key order and omits empty qimei36", () => {
+test("marvisExt compact JSON has the new-protocol key order and fixed values", () => {
   const ext = marvisExt({ guid: "g1", clientVersion: "9.9.9" }, { uskey: "ticket-1", nonce: "nonce-1" })
   assert.equal(
     ext,
-    '{"osVersion":"Windows-10-10.0.26200","guid":"g1","uskey":"ticket-1","nonce":"nonce-1","reqScene":1,"taskType":"user","clientVersion":"9.9.9","isIoa":false}',
+    '{"qimei36":"","osVersion":"Windows-10-10.0.26200","guid":"g1","uskey":"ticket-1","nonce":"nonce-1","reqScene":0,"taskType":"user","clientVersion":"9.9.9","clientPlatform":"Windows","clientPlatformVersion":"1.60.3800.108","isIoa":false}',
   )
-  assert.equal("qimei36" in JSON.parse(ext), false)
+  assert.equal(JSON.parse(ext).qimei36, "")
 })
 
 test("marvisExt defaults: empty guid, default clientVersion, local uskey and generated nonce", () => {
   const ext = JSON.parse(marvisExt({}))
   assert.deepEqual(Object.keys(ext), [
+    "qimei36",
     "osVersion",
     "guid",
     "uskey",
@@ -91,11 +92,15 @@ test("marvisExt defaults: empty guid, default clientVersion, local uskey and gen
     "reqScene",
     "taskType",
     "clientVersion",
+    "clientPlatform",
+    "clientPlatformVersion",
     "isIoa",
   ])
   assert.equal(ext.guid, "")
-  assert.equal(ext.clientVersion, "1.60.3800.92")
-  assert.equal(ext.reqScene, 1)
+  assert.equal(ext.clientVersion, "1.60.3800.870")
+  assert.equal(ext.clientPlatform, "Windows")
+  assert.equal(ext.clientPlatformVersion, "1.60.3800.108")
+  assert.equal(ext.reqScene, 0)
   assert.equal(ext.taskType, "user")
   assert.equal(ext.isIoa, false)
   assert.equal(typeof ext.nonce, "string")
@@ -168,12 +173,13 @@ test("llmHeaders mints a fresh uskey ticket and returns the full model gateway h
   assert.equal(headers["X-Stainless-Runtime"], "CPython")
   assert.equal(headers["X-Stainless-Runtime-Version"], "3.11.9")
   assert.equal(headers["X-Stainless-Async"], "async:asyncio")
-  assert.equal(headers["X-Stainless-Raw-Response"], "true")
+  assert.equal(headers["X-Stainless-Retry-Count"], "0")
   assert.equal(headers.Authorization, "Bearer placeholder")
   assert.equal(headers["Ual-Access-Openid"], ACCT.openid)
   assert.equal(headers["Ual-Access-Access-Token"], ACCT.accessToken)
-  assert.equal(headers["Ual-Access-Login-Type"], "2")
+  assert.equal(headers["Ual-Access-Login-Type"], "6")
   assert.equal(headers["Ual-Access-Guid"], ACCT.guid)
+  assert.equal(headers["Ual-Access-Requestid"], "resp_fixed")
   assert.equal(headers["Marvis-AgentTag"], "main")
   assert.equal(headers["Marvis-Conversation-ID"], "conv_fixed")
   assert.equal(headers["Marvis-Response-ID"], "resp_fixed")
@@ -186,9 +192,13 @@ test("llmHeaders mints a fresh uskey ticket and returns the full model gateway h
   assert.equal(ext.uskey, "test-ticket-1")
   assert.equal(ext.nonce, busNonce)
   assert.equal(ext.guid, ACCT.guid)
-  assert.equal(ext.clientVersion, "1.60.3800.92")
+  assert.equal(ext.clientVersion, "1.60.3800.870")
+  assert.equal(ext.clientPlatform, "Windows")
+  assert.equal(ext.clientPlatformVersion, "1.60.3800.108")
+  assert.equal(ext.reqScene, 0)
+  assert.equal(ext.taskType, "user")
   assert.equal(ext.isIoa, false)
-  assert.equal(ext.qimei36, undefined)
+  assert.equal(ext.qimei36, "")
 })
 
 test("llmHeaders generates conv_/resp_ ids, default scene/model, and a new uskey per call", async () => {
@@ -210,9 +220,9 @@ test("llmHeaders generates conv_/resp_ ids, default scene/model, and a new uskey
   assert.match(mock.__state().mintCalls[0], new RegExp(`nonce=${ext1.nonce}`))
 })
 
-test("llmHeaders defaults loginType to 1 and guid to empty when account omits them", async () => {
+test("llmHeaders keeps chat loginType at 6 and guid empty when account omits them", async () => {
   const headers = await llmHeaders({ openid: "oid", accessToken: "tok", guid: undefined })
-  assert.equal(headers["Ual-Access-Login-Type"], "1")
+  assert.equal(headers["Ual-Access-Login-Type"], "6")
   assert.equal(headers["Ual-Access-Guid"], "")
   assert.equal(headers["X-Device-GUID"], "")
   const ext = JSON.parse(headers["Ual-Access-MarvisExt"])

@@ -53,7 +53,7 @@ test("provider identity and base endpoints", () => {
   assert.equal(REFRESH_PATH, "/marvis_client_login/marvis_refresh_token")
   assert.deepEqual(LOGIN_TYPE, { QC: "1", WX: "2" })
   assert.equal(CLIENT, "AsyncOpenAI/Python 2.32.0")
-  assert.match(BROWSER_UA, /Marvis\/1\.60\.3800\.92/)
+  assert.match(BROWSER_UA, /Marvis\/1\.60\.3800\.108/)
   assert.equal(REFRESH_LEAD_MS, 5 * 60_000)
   assert.equal(DEFAULT_OUTPUT_TOKENS, 32_000)
   assert.ok(ICON.startsWith("data:image/png;base64,"))

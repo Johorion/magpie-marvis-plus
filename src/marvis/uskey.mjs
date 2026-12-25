@@ -13,7 +13,8 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { rememberQimei } from "./fingerprint.mjs"
+import { rememberQimei, resolveQimei } from "./fingerprint.mjs"
+import { mintUskey as mintLocalUskey } from "./local-uskey.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, "..", "..")
@@ -258,6 +259,20 @@ export async function mintAvailable() {
  */
 export async function mintUskey(bus, acct = {}) {
   if (!bus) return ""
+  // Pure-JS local signing with the real device qimei36: always 504 chars, no child process.
+  // (node->python worker tickets were observed at 480 chars and rejected upstream with 4100404.)
+  const qimei = resolveQimei()
+  if (/^[0-9a-f]{36}$/i.test(qimei)) {
+    try {
+      const local = mintLocalUskey(qimei, String(bus))
+      if (local) {
+        mintError = ""
+        return local
+      }
+    } catch (err) {
+      mintError = `本地 uskey 签名失败：${String(err?.message ?? err).slice(0, 120)}`
+    }
+  }
   if (remoteSigningEnabled()) {
     const url = remoteUskeyUrl()
     try {
@@ -270,7 +285,7 @@ export async function mintUskey(bus, acct = {}) {
           common: {
             guid: String(acct.guid ?? ""),
             login_openid: String(acct.openid ?? ""),
-            login_type: String(acct.loginType ?? "1"),
+            login_type: "6",
           },
         }),
         signal: AbortSignal.timeout(15_000),
