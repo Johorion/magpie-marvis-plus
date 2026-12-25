@@ -6,7 +6,7 @@
 
 ### QQ / 微信登录，本机 / 远程 uskey 签票；DeepSeek V4.1 Flash 1214、HY4-Flash 与 Qwen 3.8 27B 三条模型直连 Marvis 网关。
 
-[![version](https://img.shields.io/badge/version-0.3.2-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.3.3-111111)](CHANGELOG.md)
 [![channel](https://img.shields.io/badge/channel-Marvis%20gateway-2f81f7)](#通道)
 [![models](https://img.shields.io/badge/models-3-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)

@@ -2,6 +2,21 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.3 — 2026-12-25
+
+### Added
+
+- macOS 原生指纹支持：新增 
+ative/macos/（xuanyi883-sudo/magpie-marvis，MIT）——darwin 版 eacon_napi.node（sha16 19A0CE8F9A454E49）、Frameworks/BeaconAPI_Base.framework 与 keys.json；ingerprint.mjs 在 process.platform === "darwin" 时从该目录加载 SDK，用 keys.json 的 appKey/版本初始化并读取真实 36 位 qimei36。Windows 仍走 
+ative/ 根目录四件套，完全不变。
+- ingerprint.mjs 新增 qimei36Ready(timeoutMs=5000)：等待原生 SDK 异步算出 qimei36（Windows init 后首次可能为 null，macOS 同步返回值）；uskey.mjs 的本地签名前改为 await 它。未带入上游的合成 qimei36 兜底（避免非真机指纹）。
+- 协议字段保持线上实测值不变：MarvisExt.clientPlatform 仍为 Windows、osVersion 仍为 Windows-10-10.0.26200（xuanyi 在 macOS 上同样发送这组值，上游按此校验）。
+
+### Notes
+
+- 本轮 macOS 改动只做了代码与资产移植，Windows 上无法真机验证 darwin 分支；需要在 Mac 上运行 
+ode scripts/doctor.mjs 并实测一次请求确认。Windows 现有行为与此前实测 200 不变。
+- 上游仅有且未移植：合成 qimei36 派生（deriveQimei36）、它的模型目录/显示名与登录实现（与本地 Plus 分支不同，按要求模型不改）。
 ## 0.3.2 — 2026-12-25
 
 ### Changed

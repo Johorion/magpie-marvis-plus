@@ -6,14 +6,16 @@
 // uskey tickets are minted in pure JS by local-uskey.mjs (504 chars).
 
 import { randomBytes } from "node:crypto"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const NATIVE_DIR = join(HERE, "..", "..", "native")
+const IS_MAC = process.platform === "darwin"
 const APP_KEY = "0WIN06Y06DKV1IUQ"
+const MAC_DEFAULTS = { appKey: "0MAC06Y3ZMNM1MH4", clientVersion: "1.60.3111" }
 const AGENT_VERSION = "1.60.3800.870"
 const PLATFORM_VERSION = "1.60.3800.108"
 const OS_VERSION = "Windows-10-10.0.26200"
@@ -63,6 +65,24 @@ export function qimei36() {
   return nativeQimei
 }
 
+/** macOS native bundle lives in native/macos (Windows files stay at native/ root). */
+function nativeAddonPath() {
+  return IS_MAC ? join(NATIVE_DIR, "macos", "beacon_napi.node") : join(NATIVE_DIR, "beacon_napi.node")
+}
+
+/** macOS client appKey/version come from native/macos/keys.json (synced from the app bundle). */
+function macKeys() {
+  try {
+    const parsed = JSON.parse(readFileSync(join(NATIVE_DIR, "macos", "keys.json"), "utf8"))
+    return {
+      appKey: String(parsed?.appKey || MAC_DEFAULTS.appKey),
+      clientVersion: String(parsed?.clientVersion || MAC_DEFAULTS.clientVersion),
+    }
+  } catch {
+    return { ...MAC_DEFAULTS }
+  }
+}
+
 /** Lazily load the bundled official SDK and read its real qimei36. */
 export function resolveQimei() {
   const known = qimei36()
@@ -72,15 +92,27 @@ export function resolveQimei() {
   if (beaconTried) return ""
   beaconTried = true
   try {
-    const fp = join(NATIVE_DIR, "beacon_napi.node")
+    const fp = nativeAddonPath()
     if (!existsSync(fp)) return ""
     const require = createRequire(import.meta.url)
     const mod = require(fp)
-    // 108 beacon_napi.node: single-argument init(agentVersion) is the working form.
-    try {
-      mod.init?.(clientVersion())
-    } catch {
-      mod.init?.(APP_KEY, clientPlatformVersion())
+    beacon = mod
+    if (IS_MAC) {
+      const keys = macKeys()
+      let rc
+      try {
+        rc = mod.init?.({ appKey: keys.appKey, appVersion: keys.clientVersion })
+      } catch {
+        rc = undefined
+      }
+      if (rc !== 0 && rc !== undefined) return ""
+    } else {
+      // 108 beacon_napi.node: single-argument init(agentVersion) is the working form.
+      try {
+        mod.init?.(clientVersion())
+      } catch {
+        mod.init?.(APP_KEY, clientPlatformVersion())
+      }
     }
     const v = String(mod.getQimei?.() ?? "").trim()
     if (HEX36.test(v)) nativeQimei = v.toLowerCase()
@@ -88,6 +120,29 @@ export function resolveQimei() {
     /* native unavailable (non-Windows / tests): leave empty */
   }
   return nativeQimei
+}
+
+/**
+ * Wait briefly for the native SDK to produce qimei36. Windows computes it asynchronously
+ * (first getQimei after init can be null); macOS returns it synchronously.
+ */
+export async function qimei36Ready(timeoutMs = 5000) {
+  let v = qimei36()
+  if (HEX36.test(v)) return v
+  if (process.env.NODE_TEST_CONTEXT) return v
+  v = resolveQimei()
+  if (HEX36.test(v)) return v
+  if (!beacon) return v
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100))
+    const next = String(beacon.getQimei?.() ?? "").trim()
+    if (HEX36.test(next)) {
+      nativeQimei = next.toLowerCase()
+      return nativeQimei
+    }
+  }
+  return ""
 }
 
 /** Remember the remote signer's qimei36 so MarvisExt matches the minted ticket. */
@@ -120,5 +175,5 @@ export function usingNativeFingerprint() {
 export function fingerprintHint() {
   return usingNativeFingerprint()
     ? "本地生成设备指纹（qimei36 来自本机 beacon_napi.node；uskey 由纯 JS 本地签名）"
-    : "本地生成设备指纹（qimei36 懒加载本机 beacon_napi.node；uskey 由纯 JS 本地签名）"
+    : `本地生成设备指纹（qimei36 懒加载本机 ${IS_MAC ? "macos/beacon_napi.node" : "beacon_napi.node"}；uskey 由纯 JS 本地签名）`
 }
