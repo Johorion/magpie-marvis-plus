@@ -35,7 +35,7 @@ npm run doctor
 ## 为什么 Usage 里有时显示「换成了别的模型」？
 
 - 先看 `usage.jsonl` 的 `model` 与 `served` 是否一致；
-- 插件会把已知假标签（`deepseek-v4-flash-202605`）和 TABLE 槽位名（`deepseek-v4.1-flash-official`）回显成 magpie 列表模型 ID（`deepseek-v4.1-flash-1214`）；
+- 插件会把已知假标签（`deepseek-v4-flash-202605`）和 TABLE 槽位名（例如 `deepseek-v4-flash-official` → `deepseek-v4.1-flash-1214`、`deepseek-v4.1-flash-official` → `deepseek-v4.1-flash-1017`）回显成 magpie 列表模型 ID；
 - 其它值原样透传，用来暴露真实换模型。发现未登记的新 `model` 时先用 `scripts/probe-live.mjs` 核对，再决定是否更新模型目录与指纹证据。
 
 ## 额度什么时候重置？用完了会怎样？

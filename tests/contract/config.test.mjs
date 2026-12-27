@@ -34,10 +34,10 @@ function legacyModel(slot, context = 1_000_000) {
   }
 }
 
-test("default catalog has exactly 3 public models; visible keys never use upstream slot ids", () => {
-  assert.deepEqual(defaultKeys, ["deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b"])
-  assert.equal(Object.keys(defaults).length, 3)
-  assert.equal(Object.keys(providerModels()).length, 3)
+test("default catalog has exactly 5 public models; visible keys never use upstream slot ids", () => {
+  assert.deepEqual(defaultKeys, ["deepseek-v4-flash-0731", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b"])
+  assert.equal(Object.keys(defaults).length, 5)
+  assert.equal(Object.keys(providerModels()).length, 5)
   for (const [key, model] of [...Object.entries(staticModels()), ...Object.entries(providerModels())]) {
     assert.notEqual(key, "deepseek-v4.1-flash-official")
     assert.notEqual(model.id, "deepseek-v4.1-flash-official")
@@ -119,7 +119,7 @@ test("mergeModels object form: denylist kimi-k2.5 is removed and never replaced 
   assert.equal(merged["kimi-k2.5"], undefined)
   assert.deepEqual(Object.keys(merged).filter((k) => /kimi/i.test(k)), [])
   assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
-  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4.1-flash-official")
+  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4-flash-official")
   assert.deepEqual([...UNAVAILABLE_MODEL_IDS], ["kimi-k2.5"])
 })
 
@@ -191,10 +191,10 @@ test("mergeModels normalizes slot-name keys to display ids while keeping apiId s
     },
   })
   assert.equal(merged["deepseek-v4.1-flash-official"], undefined, "slot id must not remain a model key")
-  const model = merged["deepseek-v4.1-flash-1214"]
+  const model = merged["deepseek-v4.1-flash-1017"]
   assert.ok(model)
-  assert.equal(model.id, "deepseek-v4.1-flash-1214")
-  assert.equal(model.name, "deepseek-v4.1-flash-1214", "slot name must not be used as display name")
+  assert.equal(model.id, "deepseek-v4.1-flash-1017")
+  assert.equal(model.name, "deepseek-v4.1-flash-1017", "slot name must not be used as display name")
   assert.equal(model.apiId, "deepseek-v4.1-flash-official")
   assert.equal(model.limit.context, 2_000_000, "user override kept")
   assert.equal(typeof model.limit.output, "number", "missing default field filled")
@@ -208,10 +208,10 @@ test("mergeModels normalizes padded slot keys without leaving padded keys behind
     })
     assert.equal(merged[key], undefined, JSON.stringify(key))
     assert.equal(merged["deepseek-v4.1-flash-official"], undefined)
-    const model = merged["deepseek-v4.1-flash-1214"]
+    const model = merged["deepseek-v4.1-flash-1017"]
     assert.ok(model, JSON.stringify(key))
-    assert.equal(model.id, "deepseek-v4.1-flash-1214")
-    assert.equal(model.name, "deepseek-v4.1-flash-1214")
+    assert.equal(model.id, "deepseek-v4.1-flash-1017")
+    assert.equal(model.name, "deepseek-v4.1-flash-1017")
     assert.equal(model.apiId, "deepseek-v4.1-flash-official")
     assert.equal(model.limit.context, 2_000_000)
   }
@@ -227,7 +227,7 @@ test("mergeModels normalizes legacy numeric keys 0..2 to display ids with apiId 
     assert.equal(merged[key].id, key)
     assert.equal(merged[key].name, key)
   }
-  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4.1-flash-official")
+  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4-flash-official")
   assert.equal(merged["qwen3.8-27b"].apiId, "hunyuan-turbos-vision")
 })
 
@@ -240,7 +240,7 @@ test("mergeModels array form: positional items without id merge by index; own id
   const first = positional["deepseek-v4.1-flash-1214"]
   assert.equal(first.name, "我的模型")
   assert.equal(first.id, "deepseek-v4.1-flash-1214")
-  assert.equal(first.apiId, "deepseek-v4.1-flash-official")
+  assert.equal(first.apiId, "deepseek-v4-flash-official")
   assert.equal(first.limit.context, 5)
   assert.equal(typeof first.limit.output, "number")
   assert.deepEqual(Object.keys(positional).sort(), defaultKeys)
@@ -270,7 +270,7 @@ test("mergeModels user fields win; missing default fields are filled; extra fiel
   const model = merged["deepseek-v4.1-flash-1214"]
   assert.equal(model.name, "我的 V4.1 Flash")
   assert.equal(model.id, "deepseek-v4.1-flash-1214")
-  assert.equal(model.apiId, "deepseek-v4.1-flash-official")
+  assert.equal(model.apiId, "deepseek-v4-flash-official")
   assert.equal(model.limit.context, 2_000_000)
   assert.equal(model.limit.output, 128_000)
   assert.deepEqual(model.modalities, { input: ["text"], output: ["text"] })
@@ -311,7 +311,8 @@ test("mergeModels output never exposes slot ids as key/id/name (except apiId/api
     assert.notEqual(model.id, "deepseek-v4.1-flash-official")
     assert.notEqual(model.name, "deepseek-v4.1-flash-official")
   }
-  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4.1-flash-official")
+  assert.equal(merged["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4-flash-official")
+  assert.equal(merged["deepseek-v4.1-flash-1017"].apiId, "deepseek-v4.1-flash-official")
 })
 
 test("mergeModels handles empty/missing user tables by filling defaults; ignores non-object entries", () => {
@@ -375,7 +376,7 @@ test("configHook: existing array-shaped models convert to merged map and keep us
   assert.equal(main.limit.output, 64_000)
   assert.equal(main.name, "我的 V4.1 Flash")
   assert.equal(main.id, "deepseek-v4.1-flash-1214")
-  assert.equal(main.apiId, "deepseek-v4.1-flash-official")
+  assert.equal(main.apiId, "deepseek-v4-flash-official")
   assert.deepEqual(main.modalities, { input: ["text"], output: ["text"] })
   assert.equal(main.attachment, false)
   assert.ok(p.models["app-auto"])
@@ -396,11 +397,12 @@ test("configHook: removing a default model from user config re-adds it on merge"
 })
 
 test("canonicalModelId / displayModelId helpers agree with merge normalization", () => {
-  assert.equal(canonicalModelId("0"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("0"), "deepseek-v4-flash-official")
   assert.equal(canonicalModelId("2"), "hunyuan-turbos-vision")
-  assert.equal(canonicalModelId("deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-official")
-  assert.equal(displayModelId("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1214"), "deepseek-v4-flash-official")
+  assert.equal(displayModelId("deepseek-v4-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(displayModelId("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1017")
   assert.equal(displayModelId("deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-1214")
-  assert.equal(canonicalModelId("deepseek-v4-pro-202606"), "deepseek-v4-pro-external")
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017 (防降级)"), "deepseek-v4-pro-external")
+  assert.equal(canonicalModelId("deepseek-v4-pro-202606"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017 (防降级)"), "deepseek-v4.1-flash-official")
 })

@@ -1,4 +1,4 @@
-// Unit tests for the OpenAI <-> Anthropic Messages bridge (pure conversions, no network).
+﻿// Unit tests for the OpenAI <-> Anthropic Messages bridge (pure conversions, no network).
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -15,7 +15,7 @@ import {
   usesMessagesEndpoint,
 } from "../../src/pipeline/anthropic.mjs"
 
-const SLOT = "deepseek-v4.1-flash-official"
+const SLOT = "deepseek-v4-flash-official"
 const DISPLAY = "deepseek-v4.1-flash-1214"
 
 function bytesToStream(text, chunkSize) {
@@ -230,7 +230,7 @@ test("anthropicToOpenAi: text, thinking, tool_use, finish_reason and usage", () 
 
 const SSE_TOOL = [
   "event: message_start",
-  'data: {"type":"message_start","message":{"id":"msg_sse","type":"message","role":"assistant","model":"deepseek-v4.1-flash-official","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":165,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":128}}}',
+  'data: {"type":"message_start","message":{"id":"msg_sse","type":"message","role":"assistant","model":"deepseek-v4-flash-official","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":165,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":128}}}',
   "",
   "event: content_block_start",
   'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}',

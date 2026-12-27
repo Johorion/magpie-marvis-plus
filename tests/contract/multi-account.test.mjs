@@ -1,4 +1,4 @@
-// Multi-account behavior: each account keeps its own device identity and errors stay isolated,
+﻿// Multi-account behavior: each account keeps its own device identity and errors stay isolated,
 // while a device-level risk cooldown pauses every account to avoid retry storms.
 
 import test, { beforeEach } from "node:test"
@@ -26,7 +26,7 @@ const uskeyMock = await import("../fixtures/mock-uskey.mjs")
 const { loaderHook } = await import("../../src/magpie/loader.mjs")
 
 const CHAT_URL = `${BASE}/v1/chat/completions`
-const SLOT = "deepseek-v4.1-flash-official"
+const SLOT = "deepseek-v4-flash-official"
 const DISPLAY = "deepseek-v4.1-flash-1214"
 
 function account(n, overrides = {}) {

@@ -5,7 +5,7 @@
     "marvis"
   ],
   "summary": {
-    "en": "Tencent Marvis provider plugin Plus: DeepSeek V4.1 Flash 1214, HY4-Flash and Qwen 3.8 27B with five local sign-in methods, native or remote uskey signing for Windows and NAS/Linux, adaptive concurrency and 4100404 risk cooldown.",
-    "zh": "腾讯 Marvis 供应商插件 Plus 版：DeepSeek V4.1 Flash 1214、HY4-Flash、Qwen 3.8 27B；保留 QQ / 微信登录、从本机导入、粘贴回调地址等五种登录方式，支持 Windows 本机签票与 NAS / Linux 远程 uskey 签票，带自适应并发与 4100404 风控冷却。"
+    "en": "Tencent Marvis provider plugin Plus: DeepSeek V4.1 Flash 1214 / 1017, DeepSeek V4 Flash 0731, HY4-Flash and Qwen 3.8 27B with five local sign-in methods, native or remote uskey signing for Windows and NAS/Linux, adaptive concurrency and 4100404 risk cooldown.",
+    "zh": "腾讯 Marvis 供应商插件 Plus 版：DeepSeek V4.1 Flash 1214 / 1017、DeepSeek V4 Flash 0731、HY4-Flash、Qwen 3.8 27B；保留 QQ / 微信登录、从本机导入、粘贴回调地址等五种登录方式，支持 Windows 本机签票与 NAS / Linux 远程 uskey 签票，带自适应并发与 4100404 风控冷却。"
   }
 }

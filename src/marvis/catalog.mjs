@@ -43,7 +43,7 @@ export const ICON = (() => {
  */
 export const MODELS = Object.freeze([
   Object.freeze({
-    slot: "deepseek-v4.1-flash-official",
+    slot: "deepseek-v4-flash-official",
     id: "deepseek-v4.1-flash-1214",
     label: "DeepSeek V4.1 Flash 1214",
     context: 1_000_000,
@@ -64,12 +64,31 @@ export const MODELS = Object.freeze([
     context: 32_000,
     capabilities: Object.freeze({ vision: true }),
   }),
+  Object.freeze({
+    slot: "deepseek-v4.1-flash-official",
+    id: "deepseek-v4.1-flash-1017",
+    label: "DeepSeek V4.1 Flash 1017",
+    context: 1_000_000,
+    output: 128_000,
+    capabilities: Object.freeze({ reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }),
+  }),
+  Object.freeze({
+    slot: "deepseek-v4-flash-volcengine",
+    id: "deepseek-v4-flash-0731",
+    label: "DeepSeek V4 Flash 0731",
+    context: 1_000_000,
+    output: 32_000,
+    capabilities: Object.freeze({ reasoning: true, tools: true }),
+  }),
 ])
 
-export const DEFAULT_MODEL = "deepseek-v4.1-flash-official"
+export const DEFAULT_MODEL = "deepseek-v4-flash-official"
 
 /** Slots served through Marvis' Anthropic-style /v1/messages endpoint. */
-export const ANTHROPIC_MESSAGES_SLOTS = Object.freeze(["deepseek-v4.1-flash-official"])
+export const ANTHROPIC_MESSAGES_SLOTS = Object.freeze([
+  "deepseek-v4-flash-official",
+  "deepseek-v4.1-flash-official",
+])
 
 export const DISPLAY_BY_SLOT = Object.freeze(
   Object.fromEntries(MODELS.map((model) => [model.slot, model.id])),
@@ -87,15 +106,22 @@ export const MODEL_ALIASES = Object.freeze(
 )
 
 const LEGACY_DISPLAY_ALIASES = Object.freeze({
-  "deepseek-v4-pro-202606": "deepseek-v4-pro-external",
-  "deepseek-v4-1-flash-261017 (防降级)": "deepseek-v4-pro-external",
+  "deepseek-v4-pro-202606": "deepseek-v4.1-flash-official",
+  "deepseek-v4-1-flash-261017 (防降级)": "deepseek-v4.1-flash-official",
+})
+
+/** Live alias slots that route to the same actual model as a catalog slot. */
+export const SLOT_ALIASES = Object.freeze({
+  "deepseek-v4.1-flash-external": "deepseek-v4.1-flash-official",
+  "deepseek-v4-pro-external": "deepseek-v4.1-flash-official",
+  "deepseek-v4-pro-official": "deepseek-v4.1-flash-official",
 })
 
 export const UNAVAILABLE_MODEL_IDS = Object.freeze(["kimi-k2.5"])
 
 /** Upstream fake model labels observed in response bodies. Key = fake label, value = origin slot. */
 export const FAKE_SERVED_MODEL_LABELS = Object.freeze({
-  "deepseek-v4-flash-202605": "deepseek-v4.1-flash-official",
+  "deepseek-v4-flash-202605": "deepseek-v4-flash-official",
 })
 
 export function isFakeServedModelLabel(name) {
@@ -105,7 +131,7 @@ export function isFakeServedModelLabel(name) {
 /** Canonicalize any accepted request model name to the upstream slot id. */
 export function canonicalModelId(model) {
   const id = String(model ?? "")
-  return MODEL_ALIASES[id] ?? LEGACY_DISPLAY_ALIASES[id] ?? SLOT_BY_DISPLAY[id] ?? id
+  return MODEL_ALIASES[id] ?? LEGACY_DISPLAY_ALIASES[id] ?? SLOT_ALIASES[id] ?? SLOT_BY_DISPLAY[id] ?? id
 }
 
 /** Upstream slot -> magpie model id. */

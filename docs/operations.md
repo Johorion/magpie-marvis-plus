@@ -38,7 +38,7 @@ node scripts/probe-live.mjs marvis/deepseek-v4.1-flash-1214
 node scripts/probe-live.mjs marvis/deepseek-v4.1-flash-1214 stream
 ```
 
-3. 期望：HTTP 200，`bodyModel` 指向 `marvis/deepseek-v4.1-flash-1214`；`usage.jsonl` 最新 marvis 记录 `provider=marvis`、`served=deepseek-v4.1-flash-1214`。
+3. 期望：HTTP 200，`bodyModel` 指向 `marvis/deepseek-v4.1-flash-1214`；该 id 现在走槽位 `deepseek-v4-flash-official`（1214）；`usage.jsonl` 最新 marvis 记录 `provider=marvis`、`model=deepseek-v4.1-flash-1214`，`served` 以上游回显为准（该槽位当前回 `deepseek-v4-flash-official`；回其它值说明可能被换模型，先查 `docs/model-catalog.md`）。
 4. 一次烟测只发 1–2 条小请求（`max_tokens: 1`），不要高频试探上游。
 5. 真实链路验证前先记录改前 `usage.jsonl` 偏移/最后时间，避免把旧记录误当新结果。
 
@@ -72,7 +72,7 @@ magpie 插件按目录/包名加载；同一包名不能在 `plugins/node_module
 2. 用 magpie 正常插件管理命令停用/移除旧插件，加载新插件（私人仓库 ref 或本地目录）；不要手工覆盖插件目录绕过 `magpie plugin`。
 3. 核对：
    - `magpie plugin list` 显示 marvis 已登录；
-   - `magpie provider models marvis` 显示 `1 exposed of 3` 且 `deepseek-v4.1-flash-1214` 为暴露模型；
+   - `magpie provider models marvis` 显示 `1 exposed of 5` 且 `deepseek-v4.1-flash-1214` 为暴露模型；
    - `magpie group auto-deepseek-v4-1-flash` 中 marvis 成员被 served；
    - 上述低频率烟测通过。
 4. 失败立即切回旧插件（`plugin off/on` 或按 magpie 管理命令恢复），不要在同一窗口重试付费请求。

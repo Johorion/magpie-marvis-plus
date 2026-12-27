@@ -38,8 +38,8 @@ import {
   PLUGIN_OPTIONS,
 } from "../../src/marvis/catalog.mjs"
 
-const IDS = ["deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b"]
-const SLOTS = ["deepseek-v4.1-flash-official", "hy3-preview-agent-real", "hunyuan-turbos-vision"]
+const IDS = ["deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b", "deepseek-v4.1-flash-1017", "deepseek-v4-flash-0731"]
+const SLOTS = ["deepseek-v4-flash-official", "hy3-preview-agent-real", "hunyuan-turbos-vision", "deepseek-v4.1-flash-official", "deepseek-v4-flash-volcengine"]
 
 test("provider identity and base endpoints", () => {
   assert.equal(PROVIDER, "marvis")
@@ -59,12 +59,12 @@ test("provider identity and base endpoints", () => {
   assert.ok(ICON.startsWith("data:image/png;base64,"))
 })
 
-test("exact 3 model entries in order with expected ids, slots, labels, contexts and capabilities", () => {
-  assert.equal(MODELS.length, 3)
+test("exact 5 model entries in order with expected ids, slots, labels, contexts and capabilities", () => {
+  assert.equal(MODELS.length, 5)
   assert.deepEqual(MODELS.map((m) => m.id), IDS)
   assert.deepEqual(MODELS.map((m) => m.slot), SLOTS)
-  assert.deepEqual(MODELS.map((m) => m.label), ["DeepSeek V4.1 Flash 1214", "HY4-Flash", "Qwen 3.8 27B"])
-  assert.deepEqual(MODELS.map((m) => m.context), [1_000_000, 1_000_000, 32_000])
+  assert.deepEqual(MODELS.map((m) => m.label), ["DeepSeek V4.1 Flash 1214", "HY4-Flash", "Qwen 3.8 27B", "DeepSeek V4.1 Flash 1017", "DeepSeek V4 Flash 0731"])
+  assert.deepEqual(MODELS.map((m) => m.context), [1_000_000, 1_000_000, 32_000, 1_000_000, 1_000_000])
   assert.deepEqual(MODELS[0].capabilities, {
     reasoning: true,
     tools: true,
@@ -73,12 +73,14 @@ test("exact 3 model entries in order with expected ids, slots, labels, contexts 
   })
   assert.deepEqual(MODELS[1].capabilities, { reasoning: true, tools: true })
   assert.deepEqual(MODELS[2].capabilities, { vision: true })
-  assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official")
+  assert.deepEqual(MODELS[3].capabilities, MODELS[0].capabilities)
+  assert.deepEqual(MODELS[4].capabilities, { reasoning: true, tools: true })
+  assert.equal(DEFAULT_MODEL, "deepseek-v4-flash-official")
 })
 
-test("display maps cover exactly the 3 models both ways", () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 3)
-  assert.equal(Object.keys(SLOT_BY_DISPLAY).length, 3)
+test("display maps cover exactly the 5 models both ways", () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 5)
+  assert.equal(Object.keys(SLOT_BY_DISPLAY).length, 5)
   assert.deepEqual(Object.keys(DISPLAY_BY_SLOT), SLOTS)
   assert.deepEqual(Object.keys(SLOT_BY_DISPLAY), IDS)
   for (const model of MODELS) {
@@ -89,7 +91,7 @@ test("display maps cover exactly the 3 models both ways", () => {
   assert.equal(Object.isFrozen(SLOT_BY_DISPLAY), true)
 })
 
-test("staticModels() has the config quick shape for all 3 ids", () => {
+test("staticModels() has the config quick shape for all 5 ids", () => {
   const models = staticModels()
   assert.deepEqual(Object.keys(models), IDS)
   for (const id of IDS) {
@@ -105,9 +107,9 @@ test("staticModels() has the config quick shape for all 3 ids", () => {
     assert.equal(typeof m.reasoning, "boolean")
     assert.equal(m.toolcall, undefined, "config shape uses tool_call, not toolcall")
     assert.equal(typeof m.limit.context, "number")
-    assert.equal(m.limit.output, id === "deepseek-v4.1-flash-1214" ? 128_000 : DEFAULT_OUTPUT_TOKENS)
+    assert.equal(m.limit.output, ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"].includes(id) ? 128_000 : DEFAULT_OUTPUT_TOKENS)
   }
-  assert.equal(models["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4.1-flash-official")
+  assert.equal(models["deepseek-v4.1-flash-1214"].apiId, "deepseek-v4-flash-official")
   assert.equal(models["deepseek-v4.1-flash-1214"].attachment, true)
   assert.equal(models["deepseek-v4.1-flash-1214"].tool_call, true)
   assert.equal(models["deepseek-v4.1-flash-1214"].reasoning, true)
@@ -119,14 +121,19 @@ test("staticModels() has the config quick shape for all 3 ids", () => {
   assert.equal(models["qwen3.8-27b"].tool_call, false)
   assert.equal(models["qwen3.8-27b"].reasoning, false)
   assert.equal(models["qwen3.8-27b"].apiId, "hunyuan-turbos-vision")
+  assert.equal(models["deepseek-v4.1-flash-1017"].apiId, "deepseek-v4.1-flash-official")
+  assert.equal(models["deepseek-v4-flash-0731"].apiId, "deepseek-v4-flash-volcengine")
 })
 
-test("variants: only the DeepSeek entry declares low/high/max reasoning efforts", () => {
+test("variants: the two DeepSeek V4.1 entries declare low/high/max reasoning efforts", () => {
   const statics = staticModels()
-  assert.deepEqual(Object.keys(statics["deepseek-v4.1-flash-1214"].variants).sort(), ["high", "low", "max"])
-  for (const effort of ["low", "high", "max"]) {
-    assert.equal(statics["deepseek-v4.1-flash-1214"].variants[effort].reasoningEffort, effort)
+  for (const id of ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"]) {
+    assert.deepEqual(Object.keys(statics[id].variants).sort(), ["high", "low", "max"])
+    for (const effort of ["low", "high", "max"]) {
+      assert.equal(statics[id].variants[effort].reasoningEffort, effort)
+    }
   }
+  assert.equal(statics["deepseek-v4-flash-0731"].variants, undefined)
   assert.equal(statics["hy4-flash"].variants, undefined)
   assert.equal(statics["qwen3.8-27b"].variants, undefined)
 })
@@ -156,9 +163,9 @@ test("providerModels() has the OpenCode shape with five explicit input modalitie
     assert.equal(m.capabilities.input.pdf, false)
     assert.deepEqual(m.capabilities.output, { text: true })
     assert.equal(typeof m.limit.context, "number")
-    assert.equal(m.limit.output, id === "deepseek-v4.1-flash-1214" ? 128_000 : DEFAULT_OUTPUT_TOKENS)
+    assert.equal(m.limit.output, ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"].includes(id) ? 128_000 : DEFAULT_OUTPUT_TOKENS)
   }
-  assert.equal(models["deepseek-v4.1-flash-1214"].api.id, "deepseek-v4.1-flash-official")
+  assert.equal(models["deepseek-v4.1-flash-1214"].api.id, "deepseek-v4-flash-official")
   assert.equal(models["deepseek-v4.1-flash-1214"].capabilities.attachment, true)
   assert.equal(models["deepseek-v4.1-flash-1214"].capabilities.toolcall, true)
   assert.equal(models["deepseek-v4.1-flash-1214"].capabilities.reasoning, true)
@@ -171,41 +178,55 @@ test("providerModels() has the OpenCode shape with five explicit input modalitie
   assert.equal(models["qwen3.8-27b"].capabilities.attachment, true)
   assert.equal(models["qwen3.8-27b"].capabilities.input.image, true)
   assert.equal(models["qwen3.8-27b"].variants, undefined)
+  assert.equal(models["deepseek-v4.1-flash-1017"].api.id, "deepseek-v4.1-flash-official")
+  assert.equal(models["deepseek-v4-flash-0731"].api.id, "deepseek-v4-flash-volcengine")
 })
 
-test("MODEL_ALIASES: legacy numeric ids 0..2 map to slots in catalog order", () => {
+test("MODEL_ALIASES: legacy numeric ids 0..4 map to slots in catalog order", () => {
   assert.deepEqual(MODEL_ALIASES, {
-    0: "deepseek-v4.1-flash-official",
+    0: "deepseek-v4-flash-official",
     1: "hy3-preview-agent-real",
     2: "hunyuan-turbos-vision",
+    3: "deepseek-v4.1-flash-official",
+    4: "deepseek-v4-flash-volcengine",
   })
-  assert.equal(Object.keys(MODEL_ALIASES).length, 3)
+  assert.equal(Object.keys(MODEL_ALIASES).length, 5)
 })
 
 test("canonicalModelId resolves numeric aliases, display ids, slots, legacy names and passthrough", () => {
-  assert.equal(canonicalModelId("0"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("0"), "deepseek-v4-flash-official")
   assert.equal(canonicalModelId("1"), "hy3-preview-agent-real")
   assert.equal(canonicalModelId("2"), "hunyuan-turbos-vision")
-  assert.equal(canonicalModelId("deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("3"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("4"), "deepseek-v4-flash-volcengine")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1214"), "deepseek-v4-flash-official")
   assert.equal(canonicalModelId("hy4-flash"), "hy3-preview-agent-real")
   assert.equal(canonicalModelId("qwen3.8-27b"), "hunyuan-turbos-vision")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1017"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("deepseek-v4-flash-0731"), "deepseek-v4-flash-volcengine")
   assert.equal(canonicalModelId("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-official")
   assert.equal(canonicalModelId("hy3-preview-agent-real"), "hy3-preview-agent-real")
   assert.equal(canonicalModelId("hunyuan-turbos-vision"), "hunyuan-turbos-vision")
+  // live alias slots resolve to the slot that actually serves the same model
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-external"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("deepseek-v4-pro-external"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("deepseek-v4-pro-official"), "deepseek-v4.1-flash-official")
   // legacy display aliases from older plugin versions
-  assert.equal(canonicalModelId("deepseek-v4-pro-202606"), "deepseek-v4-pro-external")
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017 (防降级)"), "deepseek-v4-pro-external")
+  assert.equal(canonicalModelId("deepseek-v4-pro-202606"), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017 (防降级)"), "deepseek-v4.1-flash-official")
   // unknown / removed / missing pass through
   assert.equal(canonicalModelId("main-auto"), "main-auto")
   assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "deepseek-v4-1-flash-261017")
   assert.equal(canonicalModelId("not-a-model"), "not-a-model")
   assert.equal(canonicalModelId(undefined), "")
   assert.equal(canonicalModelId(null), "")
-  assert.equal(canonicalModelId(0), "deepseek-v4.1-flash-official")
+  assert.equal(canonicalModelId(0), "deepseek-v4-flash-official")
 })
 
 test("displayModelId maps slots to display ids and leaves everything else alone", () => {
-  assert.equal(displayModelId("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(displayModelId("deepseek-v4-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(displayModelId("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1017")
+  assert.equal(displayModelId("deepseek-v4-flash-volcengine"), "deepseek-v4-flash-0731")
   assert.equal(displayModelId("hy3-preview-agent-real"), "hy4-flash")
   assert.equal(displayModelId("hunyuan-turbos-vision"), "qwen3.8-27b")
   assert.equal(displayModelId("hy4-flash"), "hy4-flash")
@@ -214,7 +235,9 @@ test("displayModelId maps slots to display ids and leaves everything else alone"
 })
 
 test("expectedServedModel: known slots map to display ids; our suffixes are stripped", () => {
-  assert.equal(expectedServedModel("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(expectedServedModel("deepseek-v4-flash-official"), "deepseek-v4.1-flash-1214")
+  assert.equal(expectedServedModel("deepseek-v4.1-flash-official"), "deepseek-v4.1-flash-1017")
+  assert.equal(expectedServedModel("deepseek-v4-flash-volcengine"), "deepseek-v4-flash-0731")
   assert.equal(expectedServedModel("hy3-preview-agent-real"), "hy4-flash")
   assert.equal(expectedServedModel("hunyuan-turbos-vision"), "qwen3.8-27b")
   assert.equal(expectedServedModel("not-a-slot"), "not-a-slot")
@@ -236,7 +259,7 @@ test("unavailable denylist: only kimi-k2.5, trimmed and case-insensitive", () =>
 })
 
 test("fake served model label map and own-property matcher", () => {
-  assert.deepEqual({ ...FAKE_SERVED_MODEL_LABELS }, { "deepseek-v4-flash-202605": "deepseek-v4.1-flash-official" })
+  assert.deepEqual({ ...FAKE_SERVED_MODEL_LABELS }, { "deepseek-v4-flash-202605": "deepseek-v4-flash-official" })
   assert.equal(isFakeServedModelLabel("deepseek-v4-flash-202605"), true)
   for (const other of ["deepseek-v4.1-flash-official", "toString", "__proto__", "", null, undefined, 42]) {
     assert.equal(isFakeServedModelLabel(other), false, String(other))

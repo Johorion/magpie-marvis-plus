@@ -1,6 +1,6 @@
 // Response `model` echo rewrite.
 // Upstream may return a known fake label (e.g. deepseek-v4-flash-202605) or echo a
-// TABLE slot id (e.g. deepseek-v4.1-flash-official). Rewrite only those known values:
+// TABLE slot id (e.g. deepseek-v4-flash-official). Rewrite only those known values:
 // fake label -> requestedModel, slot id -> DISPLAY_BY_SLOT[slot]. Never rewrite any
 // other model value, so real swaps stay visible to magpie's swapped detection.
 

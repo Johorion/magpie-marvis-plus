@@ -31,11 +31,12 @@
 
 ## 模型槽位与响应 `model`
 
-- 请求体 `model` 必须填槽位名（例如 `deepseek-v4.1-flash-official`），不能填真实模型名或 magpie 模型 ID。
-- 响应体 `model` 历史上出现过两形态：
+- 请求体 `model` 必须填槽位名，不能填真实模型名或 magpie 模型 ID。2026-12-27 实测的 DeepSeek 槽位：`deepseek-v4-flash-official` 判 1214，`deepseek-v4.1-flash-official` 判 1017，`deepseek-v4-flash-volcengine` 判 0731（指纹证据见 `model-catalog.md`）；`deepseek-v4-pro-official`、`deepseek-v4.1-flash-external`、`deepseek-v4-pro-external` 实际都回 `deepseek-v4.1-flash-external`（1017），在 `SLOT_ALIASES` 里归到 `deepseek-v4.1-flash-official`。
+- 响应体 `model` 出现过的形态：
   1. 旧假标签 `deepseek-v4-flash-202605`（2026-12-17 14:57 前）
   2. 原样回槽位名 `deepseek-v4.1-flash-official`（2026-12-17 14:57 起）
-- 插件把这两种已知非模型值映射回 magpie 列表模型 ID；其他值透传。
+  3. 2026-12-27 实测：`deepseek-v4-flash-official` 回自身；`deepseek-v4.1-flash-official` 回 `deepseek-v4.1-flash-external`；`deepseek-v4-flash-volcengine` 回自身
+- 插件把已知假标签和目录槽位名映射回 magpie 列表模型 ID；`deepseek-v4.1-flash-external` 这类未登记的值原样透传，跨槽位/真实换模型在 usage 的 `served` 里仍可见。
 
 ## 错误与状态映射
 

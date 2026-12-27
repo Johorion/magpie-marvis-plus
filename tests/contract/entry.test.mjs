@@ -34,7 +34,7 @@ test("entrypoint exports only one function (the plugin factory) plus _internal o
   assert.equal(_internal.PROVIDER, PROVIDER)
   assert.equal(_internal.PROVIDER_NAME, PROVIDER_NAME)
   assert.equal(_internal.BASE_V1, BASE_V1)
-  assert.equal(_internal.DEFAULT_MODEL, "deepseek-v4.1-flash-official")
+  assert.equal(_internal.DEFAULT_MODEL, "deepseek-v4-flash-official")
   assert.equal(typeof _internal.staticModels, "function")
   assert.equal(typeof _internal.providerModels, "function")
   assert.deepEqual(_internal.staticModels(), staticModels())
@@ -81,7 +81,7 @@ test("factory works without input or options arguments", async () => {
   assert.equal(plugin.auth.options, PLUGIN_OPTIONS)
   const cfg = {}
   await plugin.config(cfg)
-  assert.equal(Object.keys(cfg.provider.marvis.models).length, 3)
+  assert.equal(Object.keys(cfg.provider.marvis.models).length, 5)
 })
 
 test("provider.models hook returns providerModels() shape without network or login", async () => {
@@ -94,7 +94,7 @@ test("provider.models hook returns providerModels() shape without network or log
       const models = await plugin.provider.models(getAuth)
       assert.equal(s.calls.length, 0)
       assert.deepEqual(models, providerModels())
-      assert.equal(Object.keys(models).length, 3)
+      assert.equal(Object.keys(models).length, 5)
       for (const m of Object.values(models)) {
         for (const key of ["text", "image", "audio", "video", "pdf"]) {
           assert.equal(typeof m.capabilities.input[key], "boolean")

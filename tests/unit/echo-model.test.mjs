@@ -1,4 +1,4 @@
-// Response model echo rewrite: JSON, SSE, cross-chunk, passthrough.
+﻿// Response model echo rewrite: JSON, SSE, cross-chunk, passthrough.
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -14,7 +14,7 @@ import { sseResponse } from "../fixtures/helpers.mjs"
 
 const FAKE = "deepseek-v4-flash-202605"
 const REQUESTED = "deepseek-v4.1-flash-1214"
-const SLOT = "deepseek-v4.1-flash-official"
+const SLOT = "deepseek-v4-flash-official"
 
 async function textOf(response) {
   return response.text()
@@ -165,7 +165,7 @@ test("rewriteSseStream: model name split across chunks is rewritten; CRLF, blank
 test("rewriteSseStream: slot-name echo split across chunks rewritten, content literal untouched", async () => {
   const encoder = new TextEncoder()
   const chunks = [
-    `data: {"id":"1","model":"deepseek-v4.1-flash-offi`,
+    `data: {"id":"1","model":"deepseek-v4-flash-offi`,
     `cial","choices":[{"delta":{"content":"${SLOT}"}}]}\n\n`,
     `data: {"id":"2","model":"${SLOT}","choices":[{"delta":{"content":"ng"}}]}\n\n`,
     "data: [DONE]\n\n",

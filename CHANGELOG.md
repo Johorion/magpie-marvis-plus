@@ -2,6 +2,14 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.4 — 2026-12-27
+
+### Fixed
+
+- 按 2026-12-27 指纹校正 DeepSeek 模型目录：`deepseek-v4.1-flash-1214`（1214）的槽位改为 `deepseek-v4-flash-official`（3/3 样本，p=0.9882）；原槽位 `deepseek-v4.1-flash-official` 实测为 1017（两轮 p=0.9775 / 0.9510），新增模型 `deepseek-v4.1-flash-1017`；新增 `deepseek-v4-flash-0731` 对应槽位 `deepseek-v4-flash-volcengine`（3/3 样本，p=0.9981）。
+- `SLOT_ALIASES` 把 `deepseek-v4-pro-official`、`deepseek-v4.1-flash-external`、`deepseek-v4-pro-external` 归到 1017 的槽位 `deepseek-v4.1-flash-official`；旧显示名 `deepseek-v4-pro-202606`、`deepseek-v4-1-flash-261017 (防降级)` 也归到同一槽位。`DEFAULT_MODEL` 改为 `deepseek-v4-flash-official`。
+- 旧假标签 `deepseek-v4-flash-202605` 的登记槽位改为 `deepseek-v4-flash-official`；`ANTHROPIC_MESSAGES_SLOTS` 增补新 1214 槽位以保留 legacy bridge 测试覆盖。
+
 ## 0.3.3 — 2026-12-25
 
 ### Added

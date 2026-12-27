@@ -1,4 +1,4 @@
-// Loader contract: all upstream traffic mocked; uskey ticket minting replaced by an offline double.
+﻿// Loader contract: all upstream traffic mocked; uskey ticket minting replaced by an offline double.
 // The legacy /v1/messages bridge suite runs behind its explicit compatibility switch; production
 // defaults to the new MarvisExt protocol on /v1/chat/completions.
 process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "1"
@@ -40,7 +40,7 @@ const CHAT_URL = `${BASE}/v1/chat/completions`
 // The bridged slot is sent to Marvis' Anthropic-style endpoint instead (see pipeline/anthropic.mjs).
 const MESSAGES_URL = `${BASE}/v1/messages`
 const DISPLAY = "deepseek-v4.1-flash-1214"
-const SLOT = "deepseek-v4.1-flash-official"
+const SLOT = "deepseek-v4-flash-official"
 const HY_DISPLAY = "hy4-flash"
 const HY_SLOT = "hy3-preview-agent-real"
 const QWEN_DISPLAY = "qwen3.8-27b"
@@ -208,7 +208,7 @@ test("model aliases normalize to upstream slot and echo back the matching displa
     ["1", HY_SLOT, HY_DISPLAY],
     [QWEN_DISPLAY, QWEN_SLOT, QWEN_DISPLAY],
     ["2", QWEN_SLOT, QWEN_DISPLAY],
-    ["deepseek-v4-pro-202606", "deepseek-v4-pro-external", "deepseek-v4-pro-202606"],
+    ["deepseek-v4-pro-202606", "deepseek-v4.1-flash-official", "deepseek-v4.1-flash-1017"],
     ["totally-unknown-model", "totally-unknown-model", "totally-unknown-model"],
     ["main-auto", "main-auto", "main-auto"],
   ]
