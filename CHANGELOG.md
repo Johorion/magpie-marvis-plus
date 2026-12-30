@@ -2,6 +2,13 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.5 — 2026-12-30
+
+### Fixed
+
+- 修上游 2026-12-30 起的 403 `{"code":4100406,"msg":"非法请求"}`：Marvis 现在拒绝任何非空的 `system` / `developer` 消息（空 system 或纯 user 请求正常 200）。直连 `/v1/chat/completions` 的请求在发送前把这些消息的角色原地改成 `user`（位置与内容不变，空内容的直接丢掉），见 `src/pipeline/system-role.mjs`、`src/magpie/loader.mjs`；legacy `/v1/messages` 桥不受影响。
+- `CONTENT_FILTER_HINT` 改为说明真实原因（不再写“system 首句命中内容指纹”）。
+
 ## 0.3.4 — 2026-12-27
 
 ### Fixed

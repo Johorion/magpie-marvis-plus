@@ -14,6 +14,7 @@ import { llmHeaders } from "../marvis/protocol.mjs"
 import { createRequestGate, RiskCooldownError, retryAfterMsOf } from "../marvis/request-gate.mjs"
 import { releaseOnEnd } from "../pipeline/sse.mjs"
 import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
+import { systemMessagesAsUser } from "../pipeline/system-role.mjs"
 import { normalizeTools } from "../pipeline/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
 import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
@@ -436,7 +437,19 @@ export function loaderHook(input, options = {}, deps = {}) {
                   changed = true
                 }
               }
+              // Upstream (2026-12-30) answers any non-empty system/developer message with
+              // 403 {"code":4100406,"msg":"非法请求"}; user/assistant/tool roles pass. The legacy
+              // /v1/messages bridge keeps its own Anthropic `system` field, so only the direct
+              // chat-completions path is rewritten.
+              if (!legacyBridge) {
+                const demoted = systemMessagesAsUser(json.messages)
+                if (demoted !== json.messages) {
+                  json = { ...json, messages: demoted }
+                  changed = true
+                }
+              }
             }
+            requestJson = json
             if (changed) body = JSON.stringify(json)
           }
         }

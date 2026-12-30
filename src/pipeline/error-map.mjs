@@ -9,8 +9,9 @@ export const CONTENT_FILTER_PATTERN = /非法请求|permission_error/i
 export const UPSTREAM_RPC = /5104002|服务端依赖RPC接口报错|RPC调用报错/
 
 export const CONTENT_FILTER_HINT =
-  "上游内容过滤拦截（403 非法请求）：system 首句命中了上游的内容指纹（不是密钥或登录问题）。" +
-  "请调整 system 提示词首句（别写 agent 产品名）。若确认首句没有身份词仍被拦，把请求原文带到 QQ 群 451129479。"
+  "上游以 403 非法请求（如 4100406）拒绝了这次请求：这不是密钥或登录问题。" +
+  "Marvis 现在不接受非空的 system/developer 消息，插件已把这类消息转成 user 发送；若仍被拒，" +
+  "可能是请求里还有其它上游不接受的角色，或 system / tools 过大。请把请求原文带到 QQ 群 451129479。"
 
 export const RISK_BLOCK_HINT =
   "上游风控拦截：这是 Marvis 按设备指纹 / 出口判的风控（不是登录失效、也不是密钥错）。" +
