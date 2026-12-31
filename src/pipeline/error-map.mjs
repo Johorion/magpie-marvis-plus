@@ -10,7 +10,8 @@ export const UPSTREAM_RPC = /5104002|服务端依赖RPC接口报错|RPC调用报
 
 export const CONTENT_FILTER_HINT =
   "上游以 403 非法请求（如 4100406）拒绝了这次请求：这不是密钥或登录问题。" +
-  "Marvis 现在不接受非空的 system/developer 消息，插件已把这类消息转成 user 发送；若仍被拒，" +
+  "Marvis 现在不接受非空的 system/developer 消息（插件已转成 user 发送），且单次请求最多接受 2 个工具" +
+  "（插件已把超过 2 个工具的请求折叠成 marvis_call_tool 并在回包还原）；若仍被拒，" +
   "可能是请求里还有其它上游不接受的角色，或 system / tools 过大。请把请求原文带到 QQ 群 451129479。"
 
 export const RISK_BLOCK_HINT =

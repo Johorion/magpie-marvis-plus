@@ -16,6 +16,7 @@ import { releaseOnEnd } from "../pipeline/sse.mjs"
 import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
 import { systemMessagesAsUser } from "../pipeline/system-role.mjs"
 import { normalizeTools } from "../pipeline/tool-schema.mjs"
+import { foldRequestTools, restoreToolCallsInCompletion, restoreToolCallsResponse } from "../pipeline/tool-folding.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
 import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
 import {
@@ -313,6 +314,7 @@ export function loaderHook(input, options = {}, deps = {}) {
         let requestedModel = null
         let wantsStream = false
         let bridgedSlot = false
+        let foldedTools = false
 
         const callFailureResponse = (err) => {
           if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
@@ -342,6 +344,7 @@ export function loaderHook(input, options = {}, deps = {}) {
                 "上游非流式重试返回了无法识别的响应，无法转换为 OpenAI 流式分片。",
               )
             }
+            if (foldedTools) completion = restoreToolCallsInCompletion(completion)
             const sse = openAiCompletionToSse(completion, { model: requestedModel ?? completion.model })
             return finish(
               new Response(sse, {
@@ -351,7 +354,8 @@ export function loaderHook(input, options = {}, deps = {}) {
               { keep: true },
             )
           }
-          const rewritten = await rewriteServedModelResponse(res, requestedModel, wantsStream)
+          let rewritten = await rewriteServedModelResponse(res, requestedModel, wantsStream)
+          if (foldedTools) rewritten = await restoreToolCallsResponse(rewritten, { wantsStream })
           return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
         }
 
@@ -369,7 +373,8 @@ export function loaderHook(input, options = {}, deps = {}) {
           if (retry.ok) {
             requestGate.noteSuccess()
             // The retry's response replaces the 403 and owns the slot until its body ends.
-            const replaced = await rewriteServedModelResponse(retry, requestedModel, wantsStream)
+            let replaced = await rewriteServedModelResponse(retry, requestedModel, wantsStream)
+            if (foldedTools) replaced = await restoreToolCallsResponse(replaced, { wantsStream })
             return normalizeStreaming(finish(replaced, { keep: true }), wantsStream)
           }
           // A retry that gets blocked must not be reported as a content-filter failure: that would
@@ -447,6 +452,12 @@ export function loaderHook(input, options = {}, deps = {}) {
                   json = { ...json, messages: demoted }
                   changed = true
                 }
+              }
+              const fold = foldRequestTools(json)
+              if (fold.folded) {
+                json = fold.json
+                foldedTools = true
+                changed = true
               }
             }
             requestJson = json

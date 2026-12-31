@@ -38,6 +38,11 @@
   3. 2026-12-27 实测：`deepseek-v4-flash-official` 回自身；`deepseek-v4.1-flash-official` 回 `deepseek-v4.1-flash-external`；`deepseek-v4-flash-volcengine` 回自身
 - 插件把已知假标签和目录槽位名映射回 magpie 列表模型 ID；`deepseek-v4.1-flash-external` 这类未登记的值原样透传，跨槽位/真实换模型在 usage 的 `served` 里仍可见。
 
+## 请求限制与工具折叠
+
+- 2026-12-30 起非空 `system` / `developer` 消息会触发 HTTP 403 `4100406`；直连 `/v1/chat/completions` 时由 `src/pipeline/system-role.mjs` 原地改成 `user` 角色发送。
+- 单次请求声明超过 2 个工具同样会触发 403 `4100406`。`src/pipeline/tool-folding.mjs` 在 `tools.length > 2` 时折叠成单个 `marvis_call_tool`：description 带全部真实工具名、说明与参数 JSON schema，模型按 `{"name":"真工具名","arguments":{...}}` 调用；回包在非流式 JSON 与 SSE 中还原为真实 `tool_calls`，历史中旧的 `tool_calls` 反向包装成同名入口且保留 id 与 tool 结果配对。`tools.length <= 2` 的请求不改写。
+
 ## 错误与状态映射
 
 | 上游信号 | 插件返回 | 说明 |

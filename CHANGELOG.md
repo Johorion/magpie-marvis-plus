@@ -2,6 +2,19 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.3.6 — 2026-12-31
+
+### Added
+
+- Marvis 上游对单次请求只接受 ≤2 个工具（超出时返回 HTTP 403 `4100406`）：新增 `src/pipeline/tool-folding.mjs`，当 `tools.length > 2` 时折叠成单个 `marvis_call_tool`，其 description 带全部真实工具名、说明和参数 JSON schema；模型按 `{"name":"真工具名","arguments":{...}}` 调用。
+- 回包在非流式 JSON 与流式 SSE 中逐帧还原为真实 `tool_calls`（保留 id、参数、usage 与 `[DONE]`；SSE 支持任意 chunk 切分与中文多字节边界）；请求历史里旧的 `tool_calls` 同步反向包装为 `marvis_call_tool`，tool 结果消息与 id 保持不变。
+- 仅 Marvis 插件内生效：其它 provider 不经过这段代码；Marvis `tools.length <= 2` 的请求、历史与响应完全原样放行；指定 `tool_choice` 会重定向到折叠入口并约束到指定真实工具。
+
+### Tests
+
+- 新增 `tests/unit/tool-folding.test.mjs` 与 `tests/contract/tool-folding.test.mjs`，覆盖阈值、description/schema 完整性、历史包装、JSON/SSE 还原、坏参数回退、≤2 工具放行和 legacy `/v1/messages` 桥；全量离线测试与语法检查通过。
+- 真实链路实测（本地 magpie 3425 → Marvis）：110 工具流式/非流式及 135 工具带历史 `tool_calls`、较大 schema（约 3.67 万 prompt tokens）均 HTTP 200，回包工具名与参数已还原为真实调用。
+
 ## 0.3.5 — 2026-12-30
 
 ### Fixed
