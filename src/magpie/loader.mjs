@@ -14,7 +14,7 @@ import { llmHeaders } from "../marvis/protocol.mjs"
 import { createRequestGate, RiskCooldownError, retryAfterMsOf } from "../marvis/request-gate.mjs"
 import { releaseOnEnd } from "../pipeline/sse.mjs"
 import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
-import { systemMessagesAsUser } from "../pipeline/system-role.mjs"
+import { withOfficialSystem } from "../pipeline/official-system.mjs"
 import { normalizeTools } from "../pipeline/tool-schema.mjs"
 import { foldRequestTools, restoreToolCallsInCompletion, restoreToolCallsResponse } from "../pipeline/tool-folding.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
@@ -442,14 +442,12 @@ export function loaderHook(input, options = {}, deps = {}) {
                   changed = true
                 }
               }
-              // Upstream (2026-12-30) answers any non-empty system/developer message with
-              // 403 {"code":4100406,"msg":"非法请求"}; user/assistant/tool roles pass. The legacy
-              // /v1/messages bridge keeps its own Anthropic `system` field, so only the direct
-              // chat-completions path is rewritten.
+              // 上游要求 chat 请求的 system 以官方 Marvis 模板逐字开头（不然 403 4100406），
+              // 没有 system 的请求也要补上模板。合并非空 system/developer 成一条放最前面。
               if (!legacyBridge) {
-                const demoted = systemMessagesAsUser(json.messages)
-                if (demoted !== json.messages) {
-                  json = { ...json, messages: demoted }
+                const official = withOfficialSystem(json.messages)
+                if (official !== json.messages) {
+                  json = { ...json, messages: official }
                   changed = true
                 }
               }

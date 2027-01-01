@@ -2,6 +2,14 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.4.1 — 2027-01-01
+
+### Fixed
+
+- 上游现在要求 chat 请求的 `messages[0]` 是 `system` 角色且内容以官方 Marvis 模板（3,535 字）逐字开头：没有 system 的请求、或 system 不是官方模板开头的请求一律 `403 4100406 非法请求`。
+- 新增 `src/pipeline/official-system.mjs`：把请求里的 system/developer 合并为一条放最前面、以官方模板开头（原始 system 文本接在模板后）；没有 system 时也补上模板。direct chat-completions 路径生效，legacy `/v1/messages` 桥不受影响。
+- 0.3.5 的「system 转 user」不再使用（现在上游认的是官方模板开头的 system）。
+
 ## 0.4.0 — 2027-01-01
 
 ### Added
