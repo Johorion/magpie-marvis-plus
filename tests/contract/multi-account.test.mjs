@@ -1,4 +1,4 @@
-﻿// Multi-account behavior: each account keeps its own device identity and errors stay isolated,
+// Multi-account behavior: each account keeps its own device identity and errors stay isolated,
 // while a device-level risk cooldown pauses every account to avoid retry storms.
 
 import test, { beforeEach } from "node:test"
@@ -113,7 +113,7 @@ test("risk cooldown on one account pauses other accounts without sending upstrea
   let calls = 0
   const s = stubGlobalFetch(() => {
     calls += 1
-    if (calls === 1) {
+    if (calls <= 2) {
       return jsonResponse({ code: 4100404, msg: "客户端通用错误:请求被风控拦截" }, { status: 403 })
     }
     return jsonResponse({ model: SLOT, choices: [] })
@@ -126,7 +126,7 @@ test("risk cooldown on one account pauses other accounts without sending upstrea
     assert.equal(body1.error.code, "risk_blocked")
     assert.match(body1.error.message, /风控冷却/)
     assert.equal(first.headers.get("retry-after"), "1")
-    assert.equal(calls, 1)
+    assert.equal(calls, 2, "the risk block is retried once with a fresh qimei36")
 
     const r2 = req()
     const blocked = await loadB.fetch(r2.url, r2.init)
@@ -134,13 +134,13 @@ test("risk cooldown on one account pauses other accounts without sending upstrea
     const body2 = await blocked.json()
     assert.equal(body2.error.code, "risk_blocked")
     assert.match(body2.error.message, /暂停向 Marvis 发送请求/)
-    assert.equal(calls, 1, "another account must not hit upstream during device cooldown")
+    assert.equal(calls, 2, "another account must not hit upstream during device cooldown")
 
     await new Promise((resolve) => setTimeout(resolve, 60))
     const r3 = req()
     const recovered = await loadB.fetch(r3.url, r3.init)
     assert.equal(recovered.status, 200)
-    assert.equal(calls, 2)
+    assert.equal(calls, 3)
   } finally {
     s.restore()
   }

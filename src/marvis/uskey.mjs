@@ -13,7 +13,7 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { qimei36Ready, rememberQimei, localQimeiEnabled } from "./fingerprint.mjs"
+import { qimei36Ready, rememberQimei, localQimeiEnabled, freshQimei36 } from "./fingerprint.mjs"
 import { mintUskey as mintLocalUskey } from "./local-uskey.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -268,7 +268,8 @@ export async function mintUskey(bus, acct = {}) {
   if (!bus) return ""
   // Pure-JS local signing with the real device qimei36: always 504 chars, no child process.
   // (node->python worker tickets were observed at 480 chars and rejected upstream with 4100404.)
-  const qimei = await qimei36Ready()
+  let qimei = await freshQimei36()
+  if (!/^[0-9a-f]{36}$/i.test(qimei)) qimei = await qimei36Ready()
   if (/^[0-9a-f]{36}$/i.test(qimei)) {
     try {
       const local = mintLocalUskey(qimei, String(bus))

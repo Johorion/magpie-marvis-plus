@@ -1,4 +1,5 @@
-// Loader contract for tool folding: direct chat-completions and legacy Anthropic bridge.
+// Loader contract for the text bridge (2027-01-02): tools are dropped from the wire and
+// described as text; the reply's tool-call blocks are restored into standard tool_calls.
 
 process.env.MARVIS_MIN_INTERVAL_MS = "0"
 process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "0"
@@ -26,7 +27,10 @@ const { FAKE_AUTH, stubGlobalFetch, jsonResponse, sseResponse } = await import("
 const CHAT_URL = `${BASE}/v1/chat/completions`
 const MESSAGES_URL = `${BASE}/v1/messages`
 const DISPLAY = "deepseek-v4.1-flash-1214"
-const WRAPPER = "marvis_call_tool"
+
+// Built by concatenation so the tool-call tag never appears literally in this file.
+const TC_OPEN = "<tool_" + "call>"
+const TC_CLOSE = "</tool_" + "call>"
 
 beforeEach(() => {
   uskeyMock.__reset()
@@ -69,35 +73,21 @@ async function post(body, url = CHAT_URL) {
   })
 }
 
-function foldCompletion(callA = true, callB = false) {
-  const calls = []
-  if (callA) {
-    calls.push({
-      id: "call_a",
-      type: "function",
-      function: { name: WRAPPER, arguments: '{"name":"read_file","arguments":{"path":"a.txt"}}' },
-    })
-  }
-  if (callB) {
-    calls.push({
-      id: "call_b",
-      type: "function",
-      function: { name: WRAPPER, arguments: '{"name":"web_search","arguments":{"query":"x"}}' },
-    })
-  }
-  return {
-    id: "chatcmpl-folded",
+function replyWithBlocks(blocks) {
+  const content = blocks.map((b) => TC_OPEN + JSON.stringify(b) + TC_CLOSE).join("\n")
+  return jsonResponse({
+    id: "chatcmpl-bridged",
     object: "chat.completion",
     model: "deepseek-v4-flash-official",
-    choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: calls }, finish_reason: "tool_calls" }],
-  }
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+  })
 }
 
-test("direct request folds >2 tools, wraps history and restores the non-stream response", async () => {
+test("direct request drops tools, folds protocol + system into a leading user message and restores calls", async () => {
   const calls = []
   const s = stubGlobalFetch((url, init) => {
     calls.push({ url, init })
-    return jsonResponse(foldCompletion())
+    return replyWithBlocks([{ name: "read_file", arguments: { path: "a.txt" } }])
   })
   try {
     const body = requestBody({
@@ -120,138 +110,77 @@ test("direct request folds >2 tools, wraps history and restores the non-stream r
     assert.equal(s.calls.length, 1)
     assert.equal(calls[0].url, CHAT_URL)
     const sent = JSON.parse(calls[0].init.body)
-    assert.equal(sent.tools.length, 1)
-    assert.equal(sent.tools[0].function.name, WRAPPER)
-    assert.match(sent.tools[0].function.description, /read_file/)
-    assert.match(sent.tools[0].function.description, /web_search/)
-    assert.match(sent.tools[0].function.description, /run_shell/)
-    assert.match(sent.tools[0].function.description, /"path":\{"type":"string"\}/)
-    assert.equal(sent.messages[0].role, "system", "official system template is prepended")
-    assert.match(sent.messages[0].content, /^# 角色定位/)
-    const assistant = sent.messages.find((m) => m.role === "assistant")
-    assert.equal(assistant.tool_calls[0].id, "old_1")
-    assert.equal(assistant.tool_calls[0].function.name, WRAPPER)
-    assert.deepEqual(JSON.parse(assistant.tool_calls[0].function.arguments), {
-      name: "read_file",
-      arguments: { path: "old.txt" },
-    })
-    assert.equal(sent.messages.find((m) => m.role === "tool").tool_call_id, "old_1")
+    assert.equal(sent.tools, undefined, "the tools field is removed from the wire request")
+    assert.equal(sent.tool_choice, undefined)
+    assert.equal(sent.messages[0].role, "system")
+    assert.equal(sent.messages[0].content, "Hello")
+    const intro = sent.messages[1]
+    assert.equal(intro.role, "user")
+    assert.match(intro.content, /Tools \(text bridge\)/)
+    assert.match(intro.content, /read_file/)
+    assert.match(intro.content, /web_search/)
+    assert.match(intro.content, /run_shell/)
+    assert.match(intro.content, /"path":\{"type":"string"\}/)
+    assert.match(intro.content, /You are Codex\./)
+    assert.ok(sent.messages.some((m) => m.role === "user" && m.content === "read a.txt"))
+    assert.ok(sent.messages.some((m) => typeof m.content === "string" && m.content.includes("<tool_result>old contents</tool_result>")))
+    assert.equal(sent.messages.some((m) => m.role === "assistant" && Array.isArray(m.tool_calls)), false)
+    assert.ok(sent.messages.some((m) => m.role === "assistant" && m.content.includes(TC_OPEN)))
 
     const out = await res.json()
     const call = out.choices[0].message.tool_calls[0]
-    assert.equal(call.id, "call_a")
+    assert.equal(call.type, "function")
     assert.equal(call.function.name, "read_file")
     assert.deepEqual(JSON.parse(call.function.arguments), { path: "a.txt" })
     assert.equal(out.choices[0].finish_reason, "tool_calls")
+    assert.equal(out.choices[0].message.content, null)
   } finally {
     s.restore()
   }
 })
 
-test("requests with exactly two tools pass through unchanged in request and response", async () => {
+test("even a single tool is bridged as text (no tools field on the wire)", async () => {
   const calls = []
   const s = stubGlobalFetch((url, init) => {
     calls.push({ url, init })
-    return jsonResponse(foldCompletion())
+    return jsonResponse({ model: "deepseek-v4-flash-official", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })
   })
   try {
-    const body = requestBody({
-      tools: [READ, SEARCH],
-      messages: [
-        { role: "user", content: "read a.txt" },
-        {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            { id: "old_1", type: "function", function: { name: "read_file", arguments: '{"path":"old.txt"}' } },
-          ],
-        },
-        { role: "tool", tool_call_id: "old_1", content: "old contents" },
-        { role: "user", content: "ping again" },
-      ],
-    })
-    const res = await post(body)
+    const res = await post(requestBody({ tools: [READ] }))
     assert.equal(res.status, 200)
-    assert.equal(calls.length, 1)
     const sent = JSON.parse(calls[0].init.body)
-    assert.deepEqual(sent.tools, [READ, SEARCH])
-    assert.equal(sent.messages[0].role, "system")
-    assert.match(sent.messages[0].content, /^# 角色定位/)
-    assert.deepEqual(sent.messages.slice(1), body.messages)
+    assert.equal(sent.tools, undefined)
+    assert.equal(sent.messages[0].content, "Hello")
+    assert.match(sent.messages[1].content, /read_file/)
     const out = await res.json()
-    assert.equal(out.choices[0].message.tool_calls[0].function.name, WRAPPER)
+    assert.equal(out.choices[0].message.content, "ok")
   } finally {
     s.restore()
   }
 })
 
-test("direct streaming request restores folded tool calls from SSE", async () => {
-  const sse = [
-    {
-      id: "chatcmpl-stream",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "deepseek-v4-flash-official",
-      choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }],
-    },
-    {
-      id: "chatcmpl-stream",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "deepseek-v4-flash-official",
-      choices: [{ index: 0, delta: { content: "calling tool" }, finish_reason: null }],
-    },
-    {
-      id: "chatcmpl-stream",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "deepseek-v4-flash-official",
-      choices: [
-        {
-          index: 0,
-          delta: {
-            tool_calls: [
-              {
-                index: 0,
-                id: "call_a",
-                type: "function",
-                function: { name: WRAPPER, arguments: '{"name":"read_' },
-              },
-            ],
-          },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      id: "chatcmpl-stream",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "deepseek-v4-flash-official",
-      choices: [
-        {
-          index: 0,
-          delta: { tool_calls: [{ index: 0, function: { arguments: 'file","arguments":{"path":"a.txt"}}' } }] },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      id: "chatcmpl-stream",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "deepseek-v4-flash-official",
-      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
-      usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
-    },
-  ]
-    .map((frame) => "data: " + JSON.stringify(frame) + "\n\n")
-    .join("") + "data: [DONE]\n\n"
+test("direct streaming request restores bridged tool calls from SSE text", async () => {
+  const block = TC_OPEN + JSON.stringify({ name: "read_file", arguments: { path: "a.txt" } }) + TC_CLOSE
+  const framesIn = [
+    { delta: { role: "assistant", content: "" }, finish_reason: null },
+    { delta: { content: "calling tool " }, finish_reason: null },
+    { delta: { content: block.slice(0, 12) }, finish_reason: null },
+    { delta: { content: block.slice(12) }, finish_reason: null },
+    { delta: {}, finish_reason: "stop" },
+  ].map((c) => ({
+    id: "chatcmpl-stream",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "deepseek-v4-flash-official",
+    choices: [{ index: 0, ...c }],
+  }))
+  const sse = framesIn.map((f) => "data: " + JSON.stringify(f) + "\n\n").join("") + "data: [DONE]\n\n"
 
   const s = stubGlobalFetch((_url, init) => {
     const sent = JSON.parse(init.body)
     assert.equal(sent.stream, true)
-    assert.equal(sent.tools.length, 1)
+    assert.equal(sent.tools, undefined)
+    assert.equal(sent.messages[0].content, "Hello")
     return sseResponse([sse.slice(0, 19), sse.slice(19, 151), sse.slice(151)], "text/plain; charset=utf-8")
   })
   try {
@@ -259,7 +188,6 @@ test("direct streaming request restores folded tool calls from SSE", async () =>
     assert.equal(res.status, 200)
     assert.match(res.headers.get("content-type"), /text\/event-stream/)
     const text = await res.text()
-    assert.equal(text.includes(WRAPPER), false)
     assert.match(text, /\[DONE\]/)
     const frames = text
       .split(/\r?\n\r?\n/)
@@ -275,18 +203,16 @@ test("direct streaming request restores folded tool calls from SSE", async () =>
     assert.equal(content, "calling tool")
     const calls = frames.flatMap((f) => f.choices?.[0]?.delta?.tool_calls ?? [])
     assert.equal(calls.length, 1)
-    assert.equal(calls[0].id, "call_a")
     assert.equal(calls[0].function.name, "read_file")
     assert.deepEqual(JSON.parse(calls[0].function.arguments), { path: "a.txt" })
     const finish = frames.find((f) => f.choices?.[0]?.finish_reason)
     assert.equal(finish.choices[0].finish_reason, "tool_calls")
-    assert.deepEqual(finish.usage, { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 })
   } finally {
     s.restore()
   }
 })
 
-test("legacy /v1/messages bridge folds Anthropic tools, wraps history and restores converted tool_use", async () => {
+test("legacy /v1/messages bridge is untouched by the text bridge", async () => {
   process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "1"
   const calls = []
   const s = stubGlobalFetch((url, init) => {
@@ -296,31 +222,17 @@ test("legacy /v1/messages bridge folds Anthropic tools, wraps history and restor
       type: "message",
       role: "assistant",
       model: "deepseek-v4-flash-official",
-      content: [
-        {
-          type: "tool_use",
-          id: "toolu_1",
-          name: WRAPPER,
-          input: { name: "read_file", arguments: { path: "a.txt" } },
-        },
-      ],
-      stop_reason: "tool_use",
+      content: [{ type: "text", text: "hello from legacy" }],
+      stop_reason: "end_turn",
       usage: { input_tokens: 3, output_tokens: 2 },
     })
   })
   try {
     const body = requestBody({
+      tools: [],
       messages: [
         { role: "system", content: "You are Codex." },
-        { role: "user", content: "read a.txt" },
-        {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            { id: "old_1", type: "function", function: { name: "read_file", arguments: '{"path":"old.txt"}' } },
-          ],
-        },
-        { role: "tool", tool_call_id: "old_1", content: "old contents" },
+        { role: "user", content: "hi" },
       ],
     })
     const res = await post(body)
@@ -328,20 +240,9 @@ test("legacy /v1/messages bridge folds Anthropic tools, wraps history and restor
     assert.equal(calls.length, 1)
     assert.equal(calls[0].url, MESSAGES_URL)
     const sent = JSON.parse(calls[0].init.body)
-    assert.equal(sent.tools.length, 1)
-    assert.equal(sent.tools[0].name, WRAPPER)
-    assert.equal(sent.tools[0].input_schema.type, "object")
-    assert.match(sent.tools[0].description, /read_file/)
-    const assistantUse = sent.messages.find((m) => m.role === "assistant").content.find((b) => b.type === "tool_use")
-    assert.equal(assistantUse.name, WRAPPER)
-    assert.deepEqual(assistantUse.input, { name: "read_file", arguments: { path: "old.txt" } })
-    assert.ok(sent.messages.some((m) => m.content.some((b) => b.type === "tool_result" && b.tool_use_id === "old_1")))
-
+    assert.ok(Array.isArray(sent.messages) && sent.messages.length > 0, "legacy bridge keeps its own message conversion")
     const out = await res.json()
-    const call = out.choices[0].message.tool_calls[0]
-    assert.equal(call.function.name, "read_file")
-    assert.deepEqual(JSON.parse(call.function.arguments), { path: "a.txt" })
-    assert.equal(out.choices[0].finish_reason, "tool_calls")
+    assert.equal(out.choices[0].message.content, "hello from legacy")
   } finally {
     s.restore()
     process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "0"

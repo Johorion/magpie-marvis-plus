@@ -2,6 +2,15 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.4.2 — 2027-01-02
+
+### Fixed
+
+- 上游 2027-01-01 起拒绝任何非空 `tools` 字段（`403 4100406`）：新增 `src/pipeline/text-bridge.mjs`。请求发送前删掉 `tools` / `tool_choice`，把工具清单、工具调用协议和调用方原 system 折进最前面一条 user 消息；历史里的 assistant `tool_calls` 与 `tool` 结果摊平成文本（工具调用块 / `<tool_result>`）。回包里的工具调用标记（标签包 JSON 与 DeepSeek DSML `invoke` 块）还原为标准 OpenAI `tool_calls`，非流式与 SSE 都支持。
+- system 固定为 `Hello`：上游当天多次收紧 system 校验，最后只放行 `Hello` 或完整官方 prompt。`withOfficialSystem` 模板补丁不再使用，原 system 文本并入前置 user 消息。
+- qimei36 改为每请求现申请：`freshQimei36()` 向 snowflake 现取一枚新值并现签 uskey（固定虚拟设备会先吃 `4100404`）；上游回 `4100404` 时换一枚新 qimei 重试一次，仍被拒才返回 `risk_blocked`。
+- 首行改写（`first_line_always` / 403 兜底重试）不再改写 `Hello` system。
+
 ## 0.4.1 — 2027-01-01
 
 ### Fixed

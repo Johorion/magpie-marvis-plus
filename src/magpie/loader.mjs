@@ -14,9 +14,13 @@ import { llmHeaders } from "../marvis/protocol.mjs"
 import { createRequestGate, RiskCooldownError, retryAfterMsOf } from "../marvis/request-gate.mjs"
 import { releaseOnEnd } from "../pipeline/sse.mjs"
 import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
-import { withOfficialSystem } from "../pipeline/official-system.mjs"
 import { normalizeTools } from "../pipeline/tool-schema.mjs"
-import { foldRequestTools, restoreToolCallsInCompletion, restoreToolCallsResponse } from "../pipeline/tool-folding.mjs"
+import {
+  HELLO_SYSTEM,
+  prepareTextBridgeRequest,
+  restoreTextBridgeCompletion,
+  restoreTextBridgeResponse,
+} from "../pipeline/text-bridge.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
 import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
 import {
@@ -314,7 +318,7 @@ export function loaderHook(input, options = {}, deps = {}) {
         let requestedModel = null
         let wantsStream = false
         let bridgedSlot = false
-        let foldedTools = false
+        let bridgedTools = false
 
         const callFailureResponse = (err) => {
           if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
@@ -344,7 +348,7 @@ export function loaderHook(input, options = {}, deps = {}) {
                 "上游非流式重试返回了无法识别的响应，无法转换为 OpenAI 流式分片。",
               )
             }
-            if (foldedTools) completion = restoreToolCallsInCompletion(completion)
+            if (bridgedTools) completion = restoreTextBridgeCompletion(completion)
             const sse = openAiCompletionToSse(completion, { model: requestedModel ?? completion.model })
             return finish(
               new Response(sse, {
@@ -355,7 +359,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             )
           }
           let rewritten = await rewriteServedModelResponse(res, requestedModel, wantsStream)
-          if (foldedTools) rewritten = await restoreToolCallsResponse(rewritten, { wantsStream })
+          if (bridgedTools) rewritten = await restoreTextBridgeResponse(rewritten, { wantsStream })
           return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
         }
 
@@ -374,7 +378,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             requestGate.noteSuccess()
             // The retry's response replaces the 403 and owns the slot until its body ends.
             let replaced = await rewriteServedModelResponse(retry, requestedModel, wantsStream)
-            if (foldedTools) replaced = await restoreToolCallsResponse(replaced, { wantsStream })
+            if (bridgedTools) replaced = await restoreTextBridgeResponse(replaced, { wantsStream })
             return normalizeStreaming(finish(replaced, { keep: true }), wantsStream)
           }
           // A retry that gets blocked must not be reported as a content-filter failure: that would
@@ -435,27 +439,23 @@ export function loaderHook(input, options = {}, deps = {}) {
                 }
                 throw err
               }
-              if (firstLine.mode === "always") {
+              if (firstLine.mode === "always" && firstLineInBody(json) !== HELLO_SYSTEM) {
                 const forced = withFirstLineInBody(json, firstLine.text)
                 if (forced !== json) {
                   json = forced
                   changed = true
                 }
               }
-              // 上游要求 chat 请求的 system 以官方 Marvis 模板逐字开头（不然 403 4100406），
-              // 没有 system 的请求也要补上模板。合并非空 system/developer 成一条放最前面。
+              // 2027-01-01 上游规则：tools 字段一律被拒（4100406），system 只放行 "Hello" 或完整
+              // 官方 prompt。统一发 Hello，把原 system 和工具协议折进前置 user 消息，
+              // 回包里的工具调用标记再还原成标准 tool_calls。
               if (!legacyBridge) {
-                const official = withOfficialSystem(json.messages)
-                if (official !== json.messages) {
-                  json = { ...json, messages: official }
+                const bridged = prepareTextBridgeRequest(json)
+                if (bridged !== json) {
+                  if (Array.isArray(json.tools) && json.tools.length > 0) bridgedTools = true
+                  json = bridged
                   changed = true
                 }
-              }
-              const fold = foldRequestTools(json)
-              if (fold.folded) {
-                json = fold.json
-                foldedTools = true
-                changed = true
               }
             }
             requestJson = json
@@ -493,14 +493,36 @@ export function loaderHook(input, options = {}, deps = {}) {
         switch (kind) {
           case "auth_expired":
             return finish(signInExpiredResponse())
-          case "risk_blocked":
+          case "risk_blocked": {
+            // 4100404 是设备指纹风控：换一枚现申请的 qimei36 再打一次（uskey 每次现签）。
+            finish(null)
+            let retry = null
+            try {
+              retry = await callUpstream(primaryBody, { wantStream: wantsStream })
+            } catch {
+              retry = null
+            }
+            if (retry && retry.ok) return await finishSuccess(retry)
+            if (retry) {
+              const failure = await classifyErrorResponse(retry)
+              if (failure.kind === "risk_blocked") {
+                return finish(riskBlockedResponse(failure.text, retryAfterMsOf(retry.headers.get("retry-after"))))
+              }
+              if (failure.kind === "auth_expired") return finish(signInExpiredResponse())
+            }
             return finish(riskBlockedResponse(text, retryAfterMsOf(response.headers.get("retry-after"))))
+          }
           case "model_unavailable":
             return finish(
               errorResponse(404, "model_unavailable", `该模型在当前账号不可用：${redactText(text.slice(0, 300))}`),
             )
           case "content_filtered": {
-            if (firstLine.mode === "blocked" && requestJson && firstLineInBody(requestJson) !== firstLine.text) {
+            if (
+              firstLine.mode === "blocked" &&
+              requestJson &&
+              firstLineInBody(requestJson) !== firstLine.text &&
+              firstLineInBody(requestJson) !== HELLO_SYSTEM
+            ) {
               // The first response is replaced by the retry; let its slot go before a new attempt.
               finish(null)
               try {

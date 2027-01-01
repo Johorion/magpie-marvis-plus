@@ -36,7 +36,7 @@ function upstreamOk() {
   })
 }
 
-test("system and developer messages are merged into one official-template system message", async () => {
+test("system and developer messages are folded into a leading user message; system is Hello", async () => {
   uskeyMock.__reset()
   const s = stubGlobalFetch(() => upstreamOk())
   try {
@@ -60,18 +60,18 @@ test("system and developer messages are merged into one official-template system
     const sent = JSON.parse(s.calls[0].init.body)
     assert.deepEqual(
       sent.messages.map((m) => m.role),
-      ["system", "user"],
+      ["system", "user", "user"],
     )
-    assert.match(sent.messages[0].content, /^# 角色定位/)
-    assert.ok(sent.messages[0].content.includes("You are Codex.\nKeep the second line."))
-    assert.ok(sent.messages[0].content.includes("Be brief."))
-    assert.equal(sent.messages[1].content, "ping")
+    assert.equal(sent.messages[0].content, "Hello")
+    assert.match(sent.messages[1].content, /You are Codex\.\nKeep the second line\./)
+    assert.match(sent.messages[1].content, /Be brief\./)
+    assert.equal(sent.messages[2].content, "ping")
   } finally {
     s.restore()
   }
 })
 
-test("a request with only a user message gets the official system template prepended", async () => {
+test("a request with only a user message gets system Hello prepended", async () => {
   uskeyMock.__reset()
   const s = stubGlobalFetch(() => upstreamOk())
   try {
@@ -90,7 +90,7 @@ test("a request with only a user message gets the official system template prepe
     const sent = JSON.parse(s.calls[0].init.body)
     assert.equal(sent.messages.length, 2)
     assert.equal(sent.messages[0].role, "system")
-    assert.match(sent.messages[0].content, /^# 角色定位/)
+    assert.equal(sent.messages[0].content, "Hello")
     assert.deepEqual(sent.messages[1], body.messages[0])
   } finally {
     s.restore()

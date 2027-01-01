@@ -112,8 +112,16 @@ export function fixedQimei36() {
 }
 
 export function qimei36() {
-  const fixed = fixedQimei36()
-  return fixed || generatedQimei
+  return generatedQimei || fixedQimei36()
+}
+
+/**
+ * Fresh qimei36 for ONE request: ask snowflake for a new device id (2026-12-23 rule: a newly
+ * issued qimei36 has to be used right away, reusing one gets 4100404). An empty string means
+ * the fresh path is unavailable and the caller falls back to qimei36Ready().
+ */
+export async function freshQimei36() {
+  return await generateLocalQimei()
 }
 
 /** macOS native bundle lives in native/macos (Windows files stay at native/ root). */

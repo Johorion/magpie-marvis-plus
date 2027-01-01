@@ -1,4 +1,4 @@
-﻿// Loader contract: all upstream traffic mocked; uskey ticket minting replaced by an offline double.
+// Loader contract: all upstream traffic mocked; uskey ticket minting replaced by an offline double.
 // The legacy /v1/messages bridge suite runs behind its explicit compatibility switch; production
 // defaults to the new MarvisExt protocol on /v1/chat/completions.
 process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "1"
@@ -570,7 +570,7 @@ test("risk-control responses map to 503 risk_blocked with hint and original exce
       assert.match(out.error.message, /出口/)
       assert.match(out.error.message, /换账号没用/)
       assert.match(out.error.message, /原始返回/)
-      assert.equal(s.calls.length, 1)
+      assert.equal(s.calls.length, 2, "4100404 is retried once with a fresh qimei36 before giving up")
     } finally {
       s.restore()
     }
@@ -595,7 +595,7 @@ test("risk block honors upstream Retry-After and keeps the device cooldown armed
     assert.equal((await blocked.json()).error.code, "risk_blocked")
     const seconds = Number(blocked.headers.get("retry-after"))
     assert.ok(seconds >= 119 && seconds <= 120, `remaining cooldown is reported, got ${seconds}`)
-    assert.equal(s.calls.length, 1, "the cooldown blocks the retry before any upstream request")
+    assert.equal(s.calls.length, 2, "first attempt + one retry; the cooldown blocks any further request")
   } finally {
     s.restore()
   }
