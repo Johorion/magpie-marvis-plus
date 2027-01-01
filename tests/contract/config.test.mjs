@@ -34,10 +34,10 @@ function legacyModel(slot, context = 1_000_000) {
   }
 }
 
-test("default catalog has exactly 5 public models; visible keys never use upstream slot ids", () => {
-  assert.deepEqual(defaultKeys, ["deepseek-v4-flash-0731", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b"])
-  assert.equal(Object.keys(defaults).length, 5)
-  assert.equal(Object.keys(providerModels()).length, 5)
+test("default catalog has exactly 9 public models; visible keys never use upstream slot ids", () => {
+  assert.deepEqual(defaultKeys, ["deepseek-v4-flash-0731", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "hunyuan-2.0-instruct-20251111", "hy4", "hy4-flash", "main-auto", "qwen3.8-27b", "venus-vision-llm"])
+  assert.equal(Object.keys(defaults).length, 9)
+  assert.equal(Object.keys(providerModels()).length, 9)
   for (const [key, model] of [...Object.entries(staticModels()), ...Object.entries(providerModels())]) {
     assert.notEqual(key, "deepseek-v4.1-flash-official")
     assert.notEqual(model.id, "deepseek-v4.1-flash-official")

@@ -13,6 +13,10 @@
 - `native-manifest.json` 保存各动态库的 SHA-256，worker 启动前校验；校验失败会明确报错。
 - 凭据与登录态只保存在 magpie 自己的配置目录，仓库和日志不保存明文凭据。
 
+## 参考实现
+
+- `src/marvis/qimei-*.mjs`（qimei36 申请协议编解码）与 `src/marvis/local-uskey.mjs`（uskey 本地签名）的算法参考了社区公开实现 MiraiHub（MIT, Copyright (c) 2026 HanHan666666）。
+
 ## 声明
 
 本插件为非官方插件，与腾讯 Marvis 没有隶属或合作关系。上游协议随时可能变化，使用风险自负。

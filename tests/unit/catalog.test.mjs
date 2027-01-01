@@ -38,8 +38,28 @@ import {
   PLUGIN_OPTIONS,
 } from "../../src/marvis/catalog.mjs"
 
-const IDS = ["deepseek-v4.1-flash-1214", "hy4-flash", "qwen3.8-27b", "deepseek-v4.1-flash-1017", "deepseek-v4-flash-0731"]
-const SLOTS = ["deepseek-v4-flash-official", "hy3-preview-agent-real", "hunyuan-turbos-vision", "deepseek-v4.1-flash-official", "deepseek-v4-flash-volcengine"]
+const IDS = [
+  "deepseek-v4.1-flash-1214",
+  "hy4-flash",
+  "qwen3.8-27b",
+  "deepseek-v4.1-flash-1017",
+  "deepseek-v4-flash-0731",
+  "hy4",
+  "main-auto",
+  "hunyuan-2.0-instruct-20251111",
+  "venus-vision-llm",
+]
+const SLOTS = [
+  "deepseek-v4-flash-official",
+  "hy3-preview-agent-real",
+  "hunyuan-turbos-vision",
+  "deepseek-v4.1-flash-official",
+  "deepseek-v4-flash-volcengine",
+  "hy4",
+  "main-auto",
+  "hunyuan-2.0-instruct-20251111",
+  "venus-vision-llm",
+]
 
 test("provider identity and base endpoints", () => {
   assert.equal(PROVIDER, "marvis")
@@ -59,12 +79,22 @@ test("provider identity and base endpoints", () => {
   assert.ok(ICON.startsWith("data:image/png;base64,"))
 })
 
-test("exact 5 model entries in order with expected ids, slots, labels, contexts and capabilities", () => {
-  assert.equal(MODELS.length, 5)
+test("exact 9 model entries in order with expected ids, slots, labels, contexts and capabilities", () => {
+  assert.equal(MODELS.length, 9)
   assert.deepEqual(MODELS.map((m) => m.id), IDS)
   assert.deepEqual(MODELS.map((m) => m.slot), SLOTS)
-  assert.deepEqual(MODELS.map((m) => m.label), ["DeepSeek V4.1 Flash 1214", "HY4-Flash", "Qwen 3.8 27B", "DeepSeek V4.1 Flash 1017", "DeepSeek V4 Flash 0731"])
-  assert.deepEqual(MODELS.map((m) => m.context), [1_000_000, 1_000_000, 32_000, 1_000_000, 1_000_000])
+  assert.deepEqual(MODELS.map((m) => m.label), [
+    "DeepSeek V4.1 Flash 1214",
+    "HY4-Flash",
+    "Qwen 3.8 27B",
+    "DeepSeek V4.1 Flash 1017",
+    "DeepSeek V4 Flash 0731",
+    "hy4",
+    "main-auto",
+    "hunyuan-2.0-instruct-20251111",
+    "venus-vision-llm",
+  ])
+  assert.deepEqual(MODELS.map((m) => m.context), [1_000_000, 1_000_000, 32_000, 1_000_000, 1_000_000, 1_000_000, 200_000, 200_000, 200_000])
   assert.deepEqual(MODELS[0].capabilities, {
     reasoning: true,
     tools: true,
@@ -75,12 +105,15 @@ test("exact 5 model entries in order with expected ids, slots, labels, contexts 
   assert.deepEqual(MODELS[2].capabilities, { vision: true })
   assert.deepEqual(MODELS[3].capabilities, MODELS[0].capabilities)
   assert.deepEqual(MODELS[4].capabilities, { reasoning: true, tools: true })
+  assert.deepEqual(MODELS[5].capabilities, { reasoning: true, tools: true, vision: true })
+  assert.deepEqual(MODELS[7].capabilities, { reasoning: true })
+  assert.deepEqual(MODELS[8].capabilities, { reasoning: true, vision: true })
   assert.equal(DEFAULT_MODEL, "deepseek-v4-flash-official")
 })
 
-test("display maps cover exactly the 5 models both ways", () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 5)
-  assert.equal(Object.keys(SLOT_BY_DISPLAY).length, 5)
+test("display maps cover exactly the 9 models both ways", () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 9)
+  assert.equal(Object.keys(SLOT_BY_DISPLAY).length, 9)
   assert.deepEqual(Object.keys(DISPLAY_BY_SLOT), SLOTS)
   assert.deepEqual(Object.keys(SLOT_BY_DISPLAY), IDS)
   for (const model of MODELS) {
@@ -182,15 +215,19 @@ test("providerModels() has the OpenCode shape with five explicit input modalitie
   assert.equal(models["deepseek-v4-flash-0731"].api.id, "deepseek-v4-flash-volcengine")
 })
 
-test("MODEL_ALIASES: legacy numeric ids 0..4 map to slots in catalog order", () => {
+test("MODEL_ALIASES: legacy numeric ids 0..8 map to slots in catalog order", () => {
   assert.deepEqual(MODEL_ALIASES, {
     0: "deepseek-v4-flash-official",
     1: "hy3-preview-agent-real",
     2: "hunyuan-turbos-vision",
     3: "deepseek-v4.1-flash-official",
     4: "deepseek-v4-flash-volcengine",
+    5: "hy4",
+    6: "main-auto",
+    7: "hunyuan-2.0-instruct-20251111",
+    8: "venus-vision-llm",
   })
-  assert.equal(Object.keys(MODEL_ALIASES).length, 5)
+  assert.equal(Object.keys(MODEL_ALIASES).length, 9)
 })
 
 test("canonicalModelId resolves numeric aliases, display ids, slots, legacy names and passthrough", () => {

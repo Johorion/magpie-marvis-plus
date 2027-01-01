@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { generateQimei } from "./qimei-client.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const NATIVE_DIR = join(HERE, "..", "..", "native")
@@ -25,8 +26,52 @@ const HEX36 = /^[0-9a-f]{36}$/i
 let remoteQimei = ""
 /** qimei36 read from the local beacon_napi.node. */
 let nativeQimei = ""
+/** qimei36 issued by the pure-JS snowflake request (fresh per request). */
+let generatedQimei = ""
+let qimeiConfigCache
+let localQimeiFailed = false
 let beacon = null
 let beaconTried = false
+
+/** 纯 JS 现申请 qimei36 的开关：MARVIS_LOCAL_QIMEI=0 关闭；测试环境默认关闭。 */
+export function localQimeiEnabled() {
+  if (process.env.MARVIS_LOCAL_QIMEI === "0") return false
+  if (process.env.NODE_TEST_CONTEXT) return false
+  return true
+}
+
+function qimeiConfig() {
+  if (qimeiConfigCache !== undefined) return qimeiConfigCache
+  try {
+    qimeiConfigCache = JSON.parse(readFileSync(new URL("./qimei-default.json", import.meta.url), "utf8"))
+  } catch {
+    qimeiConfigCache = null
+  }
+  return qimeiConfigCache
+}
+
+function randomMac() {
+  const b = randomBytes(6)
+  b[0] = 0x02 | (b[0] & 0xfc)
+  if (!b.some((x) => x)) b[5] = 1
+  return [...b].map((x) => x.toString(16).padStart(2, "0")).join("")
+}
+
+/** 向 snowflake 现申请一枚 qimei36（不依赖 Windows / Python / 签票机）。 */
+async function generateLocalQimei() {
+  if (!localQimeiEnabled() || localQimeiFailed) return ""
+  const cfg = qimeiConfig()
+  if (!cfg) return ""
+  try {
+    const { qimei36: q } = await generateQimei(randomMac(), cfg)
+    if (!HEX36.test(q || "")) return ""
+    generatedQimei = q.toLowerCase()
+    return generatedQimei
+  } catch (err) {
+    localQimeiFailed = true
+    return ""
+  }
+}
 
 /** Length in bytes of a Marvis uskey value (legacy random helper only). */
 export const USKEY_BYTES = 376
@@ -58,11 +103,17 @@ export function uskeyOf(_businessId = "marvis_client") {
  *
  * @returns {string}
  */
-export function qimei36() {
+/** 固定来源（env / 远程签票 / 本机 SDK）的 qimei36；没有返回空串。 */
+export function fixedQimei36() {
   const env = String(process.env.MARVIS_QIMEI36 ?? "").trim()
   if (HEX36.test(env)) return env.toLowerCase()
   if (remoteQimei) return remoteQimei
   return nativeQimei
+}
+
+export function qimei36() {
+  const fixed = fixedQimei36()
+  return fixed || generatedQimei
 }
 
 /** macOS native bundle lives in native/macos (Windows files stay at native/ root). */
@@ -127,22 +178,33 @@ export function resolveQimei() {
  * (first getQimei after init can be null); macOS returns it synchronously.
  */
 export async function qimei36Ready(timeoutMs = 5000) {
-  let v = qimei36()
+  let v = fixedQimei36()
   if (HEX36.test(v)) return v
   if (process.env.NODE_TEST_CONTEXT) return v
   v = resolveQimei()
   if (HEX36.test(v)) return v
-  if (!beacon) return v
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 100))
-    const next = String(beacon.getQimei?.() ?? "").trim()
-    if (HEX36.test(next)) {
-      nativeQimei = next.toLowerCase()
-      return nativeQimei
+  if (beacon) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100))
+      const next = String(beacon.getQimei?.() ?? "").trim()
+      if (HEX36.test(next)) {
+        nativeQimei = next.toLowerCase()
+        return nativeQimei
+      }
     }
   }
-  return ""
+  // 没有本机 SDK 时：若配置了远程签票服务，仍走远程（保持原设备身份）；
+  // 否则纯 JS 现向 snowflake 申请一枚新 qimei36（每请求一枚）。
+  if (remoteSigningConfigured()) return ""
+  return await generateLocalQimei()
+}
+
+/** 与 uskey.mjs 的 remoteSigningEnabled() 同判据（避免循环依赖）。 */
+function remoteSigningConfigured() {
+  const raw = String(process.env.MARVIS_USKEY_URL || process.env.MARVIS_NATIVE_URL || "").trim()
+  if (!raw) return false
+  return process.platform !== "win32" || process.env.MARVIS_USKEY_FORCE_REMOTE === "1"
 }
 
 /** Remember the remote signer's qimei36 so MarvisExt matches the minted ticket. */

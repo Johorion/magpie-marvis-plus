@@ -81,7 +81,7 @@ test("factory works without input or options arguments", async () => {
   assert.equal(plugin.auth.options, PLUGIN_OPTIONS)
   const cfg = {}
   await plugin.config(cfg)
-  assert.equal(Object.keys(cfg.provider.marvis.models).length, 5)
+  assert.equal(Object.keys(cfg.provider.marvis.models).length, 9)
 })
 
 test("provider.models hook returns providerModels() shape without network or login", async () => {
@@ -94,7 +94,7 @@ test("provider.models hook returns providerModels() shape without network or log
       const models = await plugin.provider.models(getAuth)
       assert.equal(s.calls.length, 0)
       assert.deepEqual(models, providerModels())
-      assert.equal(Object.keys(models).length, 5)
+      assert.equal(Object.keys(models).length, 9)
       for (const m of Object.values(models)) {
         for (const key of ["text", "image", "audio", "video", "pdf"]) {
           assert.equal(typeof m.capabilities.input[key], "boolean")

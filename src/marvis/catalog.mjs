@@ -80,6 +80,34 @@ export const MODELS = Object.freeze([
     output: 32_000,
     capabilities: Object.freeze({ reasoning: true, tools: true }),
   }),
+  Object.freeze({
+    slot: "hy4",
+    id: "hy4",
+    label: "hy4",
+    context: 1_000_000,
+    capabilities: Object.freeze({ reasoning: true, tools: true, vision: true }),
+  }),
+  Object.freeze({
+    slot: "main-auto",
+    id: "main-auto",
+    label: "main-auto",
+    context: 200_000,
+    capabilities: Object.freeze({ reasoning: true, tools: true }),
+  }),
+  Object.freeze({
+    slot: "hunyuan-2.0-instruct-20251111",
+    id: "hunyuan-2.0-instruct-20251111",
+    label: "hunyuan-2.0-instruct-20251111",
+    context: 200_000,
+    capabilities: Object.freeze({ reasoning: true }),
+  }),
+  Object.freeze({
+    slot: "venus-vision-llm",
+    id: "venus-vision-llm",
+    label: "venus-vision-llm",
+    context: 200_000,
+    capabilities: Object.freeze({ reasoning: true, vision: true }),
+  }),
 ])
 
 export const DEFAULT_MODEL = "deepseek-v4-flash-official"

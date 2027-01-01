@@ -13,7 +13,7 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { qimei36Ready, rememberQimei } from "./fingerprint.mjs"
+import { qimei36Ready, rememberQimei, localQimeiEnabled } from "./fingerprint.mjs"
 import { mintUskey as mintLocalUskey } from "./local-uskey.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -227,6 +227,13 @@ function ask(req, timeoutMs = ASK_TIMEOUT_MS) {
 export async function mintAvailable() {
   if (S.available) return true
   if (remoteSigningEnabled()) {
+    S.available = true
+    mintGetter = ""
+    mintError = ""
+    return true
+  }
+  // 纯 JS：qimei36 现申请 + uskey 本地现签，不依赖原生 DLL / Python。
+  if (localQimeiEnabled()) {
     S.available = true
     mintGetter = ""
     mintError = ""

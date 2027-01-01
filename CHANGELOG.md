@@ -2,6 +2,19 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.4.0 — 2027-01-01
+
+### Added
+
+- 纯 JS 生成 qimei36（`src/marvis/qimei-*.mjs`）：无本机 SDK / 签票机时直接向 snowflake 申请一枚新 qimei36 并现签 uskey（504 字符），NAS / Linux / 容器无需 Windows、Python 或远程签票服务即可用。`MARVIS_LOCAL_QIMEI=0` 可关闭；测试环境不启用。
+- 模型目录扩充到 9 个：新增 `hy4`、`main-auto`、`hunyuan-2.0-instruct-20251111`、`venus-vision-llm`。
+- `scripts/probe-served.mjs`：逐账号 × 逐槽位探测上游实际返回的 model 快照，与目录期望不一致时退出码 2（`--json` 可机器读）。
+
+### Changed
+
+- `mintAvailable()` 在 qimei 纯 JS 可用时直接放行（不再要求原生 DLL / Python worker）。
+- `qimei36Ready()` 从 env → 远程签票 → 本机 SDK → 纯 JS 现申请 依次取值。
+
 ## 0.3.6 — 2026-12-31
 
 ### Added
