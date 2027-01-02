@@ -15,12 +15,7 @@ import { createRequestGate, RiskCooldownError, retryAfterMsOf } from "../marvis/
 import { releaseOnEnd } from "../pipeline/sse.mjs"
 import { firstLineOption, withFirstLineInBody, firstLineInBody } from "../pipeline/first-line.mjs"
 import { normalizeTools } from "../pipeline/tool-schema.mjs"
-import {
-  HELLO_SYSTEM,
-  prepareTextBridgeRequest,
-  restoreTextBridgeCompletion,
-  restoreTextBridgeResponse,
-} from "../pipeline/text-bridge.mjs"
+import { chatAvailable, rememberEndpoint } from "../marvis/endpoint.mjs"
 import { InvalidImageError, normalizeMessages } from "../pipeline/images.mjs"
 import { rewriteServedModelResponse } from "../pipeline/echo-model.mjs"
 import {
@@ -141,6 +136,77 @@ function mergeHeaders(ours, incoming, payloadChanged) {
 /** Two active accounts at two requests each: the shared lane allows four requests in flight. */
 const SHARED_MAX_IN_FLIGHT = 4
 
+/** Internal slots that still answer on /v1/messages (tried in order when 5104002 hits). */
+export const ALIVE_FALLBACK_MODELS = ["main-auto", "observation-compress-model", "qwen-memory-compression-int8"]
+
+// Requests that are too big for the /v1/messages fallback slot (> ~200KB gets 3000101):
+// keep system + the newest messages, drop the oldest history until it fits.
+export const TRIM_LIMIT = 150_000
+
+export function trimTooBigMessages(json, limit = TRIM_LIMIT) {
+  if (!json || !Array.isArray(json.messages)) return null
+  const size = JSON.stringify(json).length
+  if (size <= limit) return null
+  const msgs = json.messages
+  const isSys = (m) => m && (m.role === "system" || m.role === "developer")
+  const sysLen = msgs.filter(isSys).reduce((n, m) => n + JSON.stringify(m).length, 0)
+  const toolsLen = Array.isArray(json.tools) ? JSON.stringify(json.tools).length : 0
+  const budget = Math.max(limit - sysLen - toolsLen - 200, 20_000)
+  const keep = []
+  let used = 0
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    if (isSys(msgs[i])) continue
+    const len = JSON.stringify(msgs[i]).length
+    if (keep.length && used + len > budget) break
+    keep.unshift(msgs[i])
+    used += len
+  }
+  // The kept slice must not start with a tool result or an assistant tool_calls turn.
+  while (
+    keep.length &&
+    (keep[0].role === "tool" ||
+      (keep[0].role === "assistant" && Array.isArray(keep[0].tool_calls) && keep[0].tool_calls.length))
+  ) {
+    keep.shift()
+  }
+  if (!keep.length) return null
+  const sys = msgs.filter(isSys)
+  const dropped = msgs.length - keep.length - sys.length
+  if (dropped <= 0) return null
+  const next = { ...json, messages: [...sys, ...keep] }
+  return { json: next, dropped, kept: keep.length, before: size, after: JSON.stringify(next).length }
+}
+
+const CONTEXT_OVERFLOW_RX =
+  /3000100|max\s*input\s*token|context\s*(?:window|capacity|length|limit|overflow)|input\s+(?:is\s+)?too\s+long/i
+const OUTPUT_BUDGET_FIELDS = ["max_tokens", "max_completion_tokens"]
+const MIN_RETRY_OUTPUT_BUDGET = 1024
+
+function contextOverflowCap() {
+  const n = Number(process.env.MARVIS_CTX_RETRY_MAX_OUTPUT)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 8192
+}
+
+export function looksLikeContextOverflow(text) {
+  return CONTEXT_OVERFLOW_RX.test(String(text || ""))
+}
+
+/** Copy of the body with the explicit output budget halved (capped), or null when nothing to lower. */
+export function withReducedOutputBudget(json) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null
+  let next = null
+  for (const field of OUTPUT_BUDGET_FIELDS) {
+    const raw = json[field]
+    const value = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN
+    if (!Number.isFinite(value) || value <= 0) continue
+    const target = Math.max(MIN_RETRY_OUTPUT_BUDGET, Math.min(contextOverflowCap(), Math.floor(value / 2)))
+    if (target >= value) continue
+    next = next || { ...json }
+    next[field] = target
+  }
+  return next
+}
+
 export function loaderHook(input, options = {}, deps = {}) {
   // One gate for every account: risk blocks are device-wide, so all accounts share one lane.
   const requestGate =
@@ -193,6 +259,7 @@ export function loaderHook(input, options = {}, deps = {}) {
         const firstLine = firstLineOption(input, options)
         const legacyBridge = process.env.MARVIS_LEGACY_MESSAGES_BRIDGE === "1"
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
+        const chatOk = deps.chatAvailable ? deps.chatAvailable(creds.openid) : chatAvailable(creds.openid)
 
         // Non-completion requests pass through untouched; upstream has no /models endpoint.
         if (!COMPLETION_PATH.test(url)) {
@@ -237,7 +304,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           }
           try {
             let headers
-            let upstreamUrl = url
+            let upstreamUrl = chatOk ? url : url.replace(/\/chat\/completions\b/, "/messages")
             let messagesBridge = false
             let bridgeModel = DEFAULT_MODEL
             try {
@@ -318,7 +385,6 @@ export function loaderHook(input, options = {}, deps = {}) {
         let requestedModel = null
         let wantsStream = false
         let bridgedSlot = false
-        let bridgedTools = false
 
         const callFailureResponse = (err) => {
           if (err instanceof RiskCooldownError) return cooldownResponse(err.remainingMs)
@@ -348,7 +414,6 @@ export function loaderHook(input, options = {}, deps = {}) {
                 "上游非流式重试返回了无法识别的响应，无法转换为 OpenAI 流式分片。",
               )
             }
-            if (bridgedTools) completion = restoreTextBridgeCompletion(completion)
             const sse = openAiCompletionToSse(completion, { model: requestedModel ?? completion.model })
             return finish(
               new Response(sse, {
@@ -359,7 +424,6 @@ export function loaderHook(input, options = {}, deps = {}) {
             )
           }
           let rewritten = await rewriteServedModelResponse(res, requestedModel, wantsStream)
-          if (bridgedTools) rewritten = await restoreTextBridgeResponse(rewritten, { wantsStream })
           return normalizeStreaming(finish(rewritten, { keep: true }), wantsStream)
         }
 
@@ -378,7 +442,6 @@ export function loaderHook(input, options = {}, deps = {}) {
             requestGate.noteSuccess()
             // The retry's response replaces the 403 and owns the slot until its body ends.
             let replaced = await rewriteServedModelResponse(retry, requestedModel, wantsStream)
-            if (bridgedTools) replaced = await restoreTextBridgeResponse(replaced, { wantsStream })
             return normalizeStreaming(finish(replaced, { keep: true }), wantsStream)
           }
           // A retry that gets blocked must not be reported as a content-filter failure: that would
@@ -439,21 +502,19 @@ export function loaderHook(input, options = {}, deps = {}) {
                 }
                 throw err
               }
-              if (firstLine.mode === "always" && firstLineInBody(json) !== HELLO_SYSTEM) {
+              if (firstLine.mode === "always") {
                 const forced = withFirstLineInBody(json, firstLine.text)
                 if (forced !== json) {
                   json = forced
                   changed = true
                 }
               }
-              // 2027-01-01 上游规则：tools 字段一律被拒（4100406），system 只放行 "Hello" 或完整
-              // 官方 prompt。统一发 Hello，把原 system 和工具协议折进前置 user 消息，
-              // 回包里的工具调用标记再还原成标准 tool_calls。
-              if (!legacyBridge) {
-                const bridged = prepareTextBridgeRequest(json)
-                if (bridged !== json) {
-                  if (Array.isArray(json.tools) && json.tools.length > 0) bridgedTools = true
-                  json = bridged
+              // 2027-01-02 直通：system / tools / messages 原样发。账号不是白号时改走 /v1/messages；
+              // 请求太大时丢掉最早的历史（半黑号实测 > ~200KB 会 3000101）。
+              if (!chatOk && !legacyBridge) {
+                const trimmed = trimTooBigMessages(json)
+                if (trimmed) {
+                  json = trimmed.json
                   changed = true
                 }
               }
@@ -483,12 +544,82 @@ export function loaderHook(input, options = {}, deps = {}) {
         }
 
         if (response.ok) {
+          if (!legacyBridge) rememberEndpoint(creds.openid, chatOk ? "chat" : "messages")
           // The slot stays taken until the response body ends: one streaming answer is one request.
           return await finishSuccess(response)
         }
 
         // Error path only: read the error body to classify it; successful bodies are never read here.
         const { text, kind } = await classifyErrorResponse(response)
+
+        // 半黑号走 /v1/messages：5104002（槽位后端没了）→ 换还活着的内部槽位重发一次
+        if (
+          !chatOk &&
+          !legacyBridge &&
+          response.status === 500 &&
+          /5104002/.test(text) &&
+          requestJson &&
+          typeof requestJson.model === "string"
+        ) {
+          finish(null)
+          for (const alt of ALIVE_FALLBACK_MODELS) {
+            if (alt === requestJson.model) continue
+            let r2 = null
+            try {
+              r2 = await callUpstream(JSON.stringify({ ...requestJson, model: alt }), { wantStream: wantsStream })
+            } catch {
+              r2 = null
+            }
+            if (r2 && r2.ok) return await finishSuccess(r2)
+            finish(null)
+          }
+        }
+
+        // 上下文超限（3000100）：输入 + 输出预算超容量 → 降输出预算重试一次；还是不行 502
+        if (looksLikeContextOverflow(text)) {
+          const reduced = requestJson ? withReducedOutputBudget(requestJson) : null
+          if (reduced) {
+            finish(null)
+            try {
+              const r2 = await callUpstream(JSON.stringify(reduced), { wantStream: wantsStream })
+              if (r2.ok) return await finishSuccess(r2)
+              finish(null)
+            } catch {
+              /* fall through to the 502 */
+            }
+          }
+          return finish(
+            errorResponse(
+              502,
+              "context_overflow",
+              "Marvis 这一发拒收：输入历史 + 输出预算超过模型上下文容量（3000100 / max input token）。" +
+                (reduced ? "已自动降低输出预算重试一次仍被拒；" : "请求里没有可再降低的输出预算；") +
+                "请缩短历史消息或调小 max_tokens / max_completion_tokens。原始返回：" +
+                redactText(text.slice(0, 200)),
+            ),
+          )
+        }
+
+        // 额度耗尽：402 / 3000001 → 429（宿主换账号）
+        if (response.status === 402 || /3000001|token\s*不足|额度不足/i.test(text)) {
+          return finish(
+            errorResponse(
+              429,
+              "quota_exhausted",
+              "这个 Marvis 账号的令牌额度已用完（上游 402 / 3000001），已交给宿主换下一个账号。",
+            ),
+          )
+        }
+        // 3000101（瞬时 invalid parameter）→ 503 可重试，交给宿主换账号 / 重试
+        if (response.status === 400 && /3000101/.test(text)) {
+          return finish(
+            errorResponse(
+              503,
+              "upstream_transient_invalid_parameter",
+              "上游瞬时 invalid parameter（3000101），已交给宿主换下一个账号重试。",
+            ),
+          )
+        }
 
         switch (kind) {
           case "auth_expired":
@@ -520,8 +651,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             if (
               firstLine.mode === "blocked" &&
               requestJson &&
-              firstLineInBody(requestJson) !== firstLine.text &&
-              firstLineInBody(requestJson) !== HELLO_SYSTEM
+              firstLineInBody(requestJson) !== firstLine.text
             ) {
               // The first response is replaced by the retry; let its slot go before a new attempt.
               finish(null)

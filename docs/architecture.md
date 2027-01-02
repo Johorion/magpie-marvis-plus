@@ -31,17 +31,17 @@ index.mjs
 ## 请求路径
 
 1. `loader.mjs` 接住 magpie 传给 provider 的 `fetch`，只处理 `/chat/completions`、`/messages`、`/responses` 三类补全路径；其余请求原样放行。
-2. 解析 JSON body：
+2. 解析 JSON body（直通：不改请求内容）：
    - 记录 `wantsStream` 与 `requestedModel`（请求模型 ID 经 `canonicalModelId` 归一后，以 `DISPLAY_BY_SLOT` 映射回 magpie 模型 ID）；
    - `tools` 递归补 `type: "object"`；
-   - `tools.length > 2` 时折叠为单个 `marvis_call_tool`（description 含全部真实工具名/说明/schema），并同步包装历史 `tool_calls`；≤2 个工具不动；
    - 图片 part 归一为 OpenAI `image_url` + base64 data URI，拒绝 SSRF 与静默丢图；
-   - `first_line_always` 模式替换 system 首行。
+   - `first_line_always` 模式替换 system 首行（默认关，直通时 system 原样）；
+   - `chatAvailable(openid)` 非真（不是白号）时，请求改发 `/v1/messages`；body 超过 150KB 时丢掉最早历史。
 3. 本地挡掉明确不可用模型（`kimi-k2.5`），返回 404，不发请求。
 4. 每次尝试都重新调用 `llmHeaders()` 现签一张 uskey；缺私有动态库或哈希不匹配时返回 503 `header_unavailable`，不出网。
 5. 合并调用方请求头时按小写判重，避免 UA 重复触发风控；body 变化时去掉 `content-length` 与 `content-encoding`。
-6. 成功响应经过 `rewriteServedModelResponse` 做 `model` 回显；折叠过的请求再经 `restoreToolCallsResponse` / `restoreToolCallsInCompletion` 还原真实 `tool_calls`（JSON 与 SSE 逐帧），其它字段、流式增量与 `[DONE]` 原样透传。
-7. 非 2xx 响应按错误分类映射；403 内容过滤可按选项用兜底首行重试一次。
+6. 成功响应经过 `rewriteServedModelResponse` 做 `model` 回显；其它字段、流式增量与 `[DONE]` 原样透传（`tools` 是原生 `tool_calls`，不做文本桥接）。
+7. 非 2xx 响应按错误分类映射：`5104002`（非白号）换内部槽位重发；`3000100` 改小输出预算重试一次；`402` / `3000001` → 429 `quota_exhausted`；400 `3000101` → 503；登录态失效 → 401；风控 `4100404` → 503 + 本地冷却；403 → `content_filtered`；其余透传。
 
 ## 响应模型回显规则
 
@@ -56,6 +56,7 @@ index.mjs
 - 登录过程的 `state -> 虚拟设备 guid` 用一次性 `createDeviceRegistry` 保存，不用模块级当前账号变量，避免多账号串号。
 - 令牌续期用 `createRefreshLock` 按账号键合并并发，并短时回放成功结果；失败不缓存。
 - uskey worker 常驻 Python 子进程，逐条 JSON-lines 请求，按 id 匹配响应，超时/退出会清理等待队列。
+- 账号端点档位（`marvis-plus-endpoint.json`，由 `scripts/probe-endpoint.mjs` 探测、成功请求回写）决定请求打 `/v1/chat/completions`（chat 档）还是 `/v1/messages`（其余）。
 
 ## 宿主兼容不变量
 

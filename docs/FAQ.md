@@ -6,7 +6,19 @@
 npm run doctor
 ```
 
-`ok: true` 说明 Node 版本、原生动态库哈希、Python worker 签票、账号与模型目录都正常。也可以在 magpie 里查看 `marvis` 是否有 3 个模型、已登录。
+`ok: true` 说明 Node 版本、原生动态库哈希、Python worker 签票、账号与模型目录都正常。也可以在 magpie 里查看 `marvis` 是否有 9 个模型、已登录。
+
+## 请求被 403 了 / 有的账号被拒怎么办？（账号端点三档）
+
+2027-01-02 起上游按账号分档放行，同一个请求有的账号正常、有的被拒：
+
+- **白号**：`/v1/chat/completions` 可用，所有模型 + 原生 `tools`；
+- **半黑号**：chat 被 `4100406` 拒，但 `/v1/messages` 可用（模型受限，只剩 `main-auto` 等内部槽位）；
+- **黑号**：两个端点都不通，只能换号。
+
+插件用 `node scripts/probe-endpoint.mjs` 探测每个账号的档位，写入 `<magpie config>/marvis-plus-endpoint.json`；
+loader 只有 `chat` 档走 `/v1/chat/completions`，其余（含没探过的）自动改走 `/v1/messages`（同一套头、OpenAI 形状 body、tools 原生）。
+需要时重跑探测脚本即可刷新档位；成功的请求也会自动把档位回写进状态文件。
 
 ## 浏览器登录窗口会自己关掉吗？
 

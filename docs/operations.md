@@ -20,6 +20,17 @@ npm run accounts:check
 - `npm run doctor`：检查 Node、原生资产哈希、Python worker 签票、账号摘要与模型目录；只输出安全摘要。
 - `npm run accounts:check`：只读输出账号数、guid 是否唯一、令牌与到期时间，不输出令牌、openid 或 guid 明文。
 
+## 账号端点档位探测
+
+```powershell
+node scripts/probe-endpoint.mjs          # 逐账号探测并写 marvis-plus-endpoint.json
+node scripts/probe-endpoint.mjs --json   # 机器可读
+```
+
+- 探测顺序：`/v1/chat/completions` 200 → `chat`（白号）；否则依次试 `/v1/messages` 的 `main-auto` / `observation-compress-model` / `qwen-memory-compression-int8`，200 → `messages`（半黑）；否则 `blocked`。
+- loader 读 `<magpie config>/marvis-plus-endpoint.json`：只有 `chat` 档走 `/v1/chat/completions`，其余（含没记录的账号）走 `/v1/messages`；成功请求会把档位记回状态文件。
+- 一切正常但某账号持续 403：先重跑探测看档位是否变了。
+
 ## 私有资产替换/校验
 
 ```powershell
@@ -85,7 +96,7 @@ magpie 插件按目录/包名加载；同一包名不能在 `plugins/node_module
 | 503 `risk_blocked` | 上游按设备/出口风控；本机已进入冷却，停手等待冷却与上游恢复，不要切号或立刻重试 |
 | 429 `risk_blocked` | 本机冷却中（带 `Retry-After`），所有账号的请求都暂停；等冷却结束再试 |
 | 401 `sign_in_expired` | magpie 账号是否需重新登录；续期接口 `/marvis_client_login/marvis_refresh_token` |
-| 403 `content_filtered` | system 首行是否有 agent 产品名；面板首行文本与 `first_line_fallback` 开关 |
+| 403 `content_filtered` | 账号档位（`node scripts/probe-endpoint.mjs`：黑号 / 半黑被拒）；system 首行与 `first_line_fallback` 开关 |
 | Usage 显示 swapped | 响应体 `model` 是否出现未登记的新值；先用探针核对，再决定是否加入目录映射 |
 | 404 `model_unavailable` | 模型槽位是否已下线；`kimi-k2.5` 被本地直接拦下属预期 |
 | 面板 / 模型列表消失 | `plugin off/on` 后核对暴露模型与路由组；参考 magpie issue 中 provider 面板挂载行为 |

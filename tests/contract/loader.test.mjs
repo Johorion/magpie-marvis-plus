@@ -766,7 +766,7 @@ test("403 illegal request maps to content_filtered; no system text means no retr
       assert.equal(res.status, 403)
       const out = await res.json()
       assert.equal(out.error.code, "content_filtered")
-      assert.match(out.error.message, /QQ 群 451129479/)
+      assert.match(out.error.message, /probe-endpoint/)
       assert.match(out.error.message, /不是密钥或登录问题/)
       assert.equal(s.calls.length, 1, "nothing to rewrite, so no retry")
       assert.equal(uskeyMock.__state().mintCalls.length, 1)

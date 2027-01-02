@@ -2,6 +2,18 @@
 
 本文件记录 `magpie-marvis-plus` 的变化。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## 0.5.0 — 2027-01-02
+
+**直通版 + 账号端点三档分流（对齐 marvis2api 0.6.x）**
+
+- 上游现在按账号分档：白号 `/v1/chat/completions` 正常；半黑号 chat 被 `4100406` 拒但 `/v1/messages` 仍可用（模型受限）；黑号两个端点都不通。0.4.2 的兜底（文本桥接、Hello system、官方模板）对分档没用，本版改成直通。
+- 删除文本桥接：`system` / `tools` / `messages` / `stream` 原样发给上游（只做模型槽位归一、工具 schema 补 `type: "object"`、图片输入归一）。工具调用恢复原生 `tool_calls`。
+- 新增 `src/marvis/endpoint.mjs` 与 `scripts/probe-endpoint.mjs`：按账号探测端点档位（chat → `/v1/messages` 内部槽位 → blocked），写入 `marvis-plus-endpoint.json`；loader 按档位路由——只有 `chat` 档走 `/v1/chat/completions`，其余（含没探过的）自动改走 `/v1/messages`（同一套头、OpenAI 形状 body、tools 原生）。成功请求会把档位记回状态文件。
+- 半黑号细节：`5104002` 时按 `main-auto` → `observation-compress-model` → `qwen-memory-compression-int8` 换槽重发；请求 >150KB 时丢掉最早历史（保留 system + 最近消息，且不留存以 tool 结果开头的片段）。
+- 错误分流补充：`3000100` 上下文超限自动降 `max_tokens` / `max_completion_tokens`（减半，封顶 8192）重试一次；`402` / `3000001` → 429 `quota_exhausted`；400 `3000101` → 503 可重试。
+- `CONTENT_FILTER_HINT` 改为按账号分档的说明。
+- 测试更新：直通 / 端点分流 / 裁剪 / 降预算契约；354 条离线测试通过。
+
 ## 0.4.2 — 2027-01-02
 
 ### Fixed

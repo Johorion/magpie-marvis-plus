@@ -152,7 +152,7 @@ test("modelUnavailableResponse: 404 with id trimming, re-selection guidance and 
 test("hint texts mention the diagnostic anchors", () => {
   assert.match(CONTENT_FILTER_HINT, /非法请求/)
   assert.match(CONTENT_FILTER_HINT, /不是密钥或登录问题/)
-  assert.match(CONTENT_FILTER_HINT, /QQ 群 451129479/)
+  assert.match(CONTENT_FILTER_HINT, /probe-endpoint/)
   assert.match(RISK_BLOCK_HINT, /设备指纹/)
   assert.match(RISK_BLOCK_HINT, /出口/)
   assert.match(RISK_BLOCK_HINT, /换账号没用/)

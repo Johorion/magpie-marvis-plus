@@ -38,11 +38,16 @@
   3. 2026-12-27 实测：`deepseek-v4-flash-official` 回自身；`deepseek-v4.1-flash-official` 回 `deepseek-v4.1-flash-external`；`deepseek-v4-flash-volcengine` 回自身
 - 插件把已知假标签和目录槽位名映射回 magpie 列表模型 ID；`deepseek-v4.1-flash-external` 这类未登记的值原样透传，跨槽位/真实换模型在 usage 的 `served` 里仍可见。
 
-## 请求限制与工具折叠
+## 账号端点与请求形态（2027-01-02）
 
-- 2026-12-30 起非空 `system` / `developer` 消息会触发 HTTP 403 `4100406`；直连 `/v1/chat/completions` 时由 `src/pipeline/system-role.mjs` 原地改成 `user` 角色发送。
-- 单次请求声明超过 2 个工具同样会触发 403 `4100406`。`src/pipeline/tool-folding.mjs` 在 `tools.length > 2` 时折叠成单个 `marvis_call_tool`：description 带全部真实工具名、说明与参数 JSON schema，模型按 `{"name":"真工具名","arguments":{...}}` 调用；回包在非流式 JSON 与 SSE 中还原为真实 `tool_calls`，历史中旧的 `tool_calls` 反向包装成同名入口且保留 id 与 tool 结果配对。`tools.length <= 2` 的请求不改写。
-- 2027-01-01 起任何非空 `tools` 字段都会被 `4100406` 拒绝；`system` 只放行 `Hello` 或完整官方 prompt。请求统一发 system `Hello`，工具清单与调用协议 + 原 system 折进前置 user 消息，回包的工具调用标记还原为 `tool_calls`（`src/pipeline/text-bridge.mjs`）。
+- 上游按账号分档（2027-01-02 实测，对照 marvis2api 0.6.x）：
+  - 白号：`/v1/chat/completions` 200，全部模型可用，`tools` 原生；
+  - 半黑号：chat 被 `4100406` 拒，`/v1/messages` 200（同一套头、OpenAI 形状 body、tools 原生），只剩 `main-auto` 等内部槽位；
+  - 黑号：两个端点都不通。
+- 0.5.0 起改成直通：`system` / `tools` / `messages` / `stream` 原样发（只做模型槽位归一、tools schema 补 `type`、图片归一）。
+- 档位探针：`src/marvis/endpoint.mjs` + `scripts/probe-endpoint.mjs`，结果落 `<magpie config>/marvis-plus-endpoint.json`（`{ <openid>: { endpoint: "chat"|"messages"|"blocked", at } }`）。loader 只有 `chat` 档走 `/v1/chat/completions`，其余（含没记录）走 `/v1/messages`。
+- 半黑号：`5104002` → 按 `main-auto` → `observation-compress-model` → `qwen-memory-compression-int8` 换槽重发；请求 >150KB 时丢掉最早历史。
+- 上下文超限 `3000100`：`max_tokens` / `max_completion_tokens` 减半（封顶 8192）重试一次；`402` / `3000001` → 429 `quota_exhausted`；400 `3000101` → 503。
 - 2026-12-23 起 qimei36 要「刚申请就用」：每请求现申请一枚（`freshQimei36()`）并同源现签 uskey；被 `4100404` 风控时换新 qimei 重试一次。
 
 ## 错误与状态映射

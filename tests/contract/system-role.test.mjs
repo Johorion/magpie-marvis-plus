@@ -1,5 +1,4 @@
-// Marvis direct chat-completions path: upstream returns 403 {"code":4100406,"msg":"非法请求"}
-// for any non-empty system/developer message. The loader must send them as user messages.
+// 0.5.0 直通：system / developer 消息原样发给上游（不再折成 user、不再补 Hello）。
 
 process.env.MARVIS_MIN_INTERVAL_MS = "0"
 process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "0"
@@ -36,7 +35,7 @@ function upstreamOk() {
   })
 }
 
-test("system and developer messages are folded into a leading user message; system is Hello", async () => {
+test("system and developer messages are passed through untouched", async () => {
   uskeyMock.__reset()
   const s = stubGlobalFetch(() => upstreamOk())
   try {
@@ -60,18 +59,18 @@ test("system and developer messages are folded into a leading user message; syst
     const sent = JSON.parse(s.calls[0].init.body)
     assert.deepEqual(
       sent.messages.map((m) => m.role),
-      ["system", "user", "user"],
+      ["system", "developer", "system", "user"],
     )
-    assert.equal(sent.messages[0].content, "Hello")
-    assert.match(sent.messages[1].content, /You are Codex\.\nKeep the second line\./)
-    assert.match(sent.messages[1].content, /Be brief\./)
-    assert.equal(sent.messages[2].content, "ping")
+    assert.equal(sent.messages[0].content, "You are Codex.\nKeep the second line.")
+    assert.equal(sent.messages[1].content, "Be brief.")
+    assert.equal(sent.messages[2].content, "")
+    assert.equal(sent.messages[3].content, "ping")
   } finally {
     s.restore()
   }
 })
 
-test("a request with only a user message gets system Hello prepended", async () => {
+test("a request with only a user message is sent as-is (no system injected)", async () => {
   uskeyMock.__reset()
   const s = stubGlobalFetch(() => upstreamOk())
   try {
@@ -88,10 +87,8 @@ test("a request with only a user message gets system Hello prepended", async () 
     })
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages.length, 2)
-    assert.equal(sent.messages[0].role, "system")
-    assert.equal(sent.messages[0].content, "Hello")
-    assert.deepEqual(sent.messages[1], body.messages[0])
+    assert.equal(sent.messages.length, 1)
+    assert.deepEqual(sent.messages[0], body.messages[0])
   } finally {
     s.restore()
   }
@@ -117,9 +114,9 @@ test("upstream 403 4100406 after rewriting still maps to content_filtered with a
     assert.equal(res.status, 403)
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered")
-    assert.match(out.error.message, /system\/developer/)
+    assert.match(out.error.message, /按账号分档|账号档位/)
     assert.match(out.error.message, /不是密钥或登录问题/)
-    assert.match(out.error.message, /QQ 群 451129479/)
+    assert.match(out.error.message, /probe-endpoint/)
   } finally {
     s.restore()
   }

@@ -1,5 +1,6 @@
-// Loader contract for the text bridge (2027-01-02): tools are dropped from the wire and
-// described as text; the reply's tool-call blocks are restored into standard tool_calls.
+// 0.5.0 直通契约：tools / system / messages 原样发给上游。
+// 白号（chat tier）走 /v1/chat/completions；其它账号（含还没探过的）走 /v1/messages，
+// 请求头与 OpenAI 形状 body 不变，tools 原生。
 
 process.env.MARVIS_MIN_INTERVAL_MS = "0"
 process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "0"
@@ -20,17 +21,13 @@ registerHooks({
 })
 
 const uskeyMock = await import("../fixtures/mock-uskey.mjs")
-const { loaderHook } = await import("../../src/magpie/loader.mjs")
+const { loaderHook, trimTooBigMessages, withReducedOutputBudget } = await import("../../src/magpie/loader.mjs")
 const { BASE, BASE_V1 } = await import("../../src/marvis/catalog.mjs")
-const { FAKE_AUTH, stubGlobalFetch, jsonResponse, sseResponse } = await import("../fixtures/helpers.mjs")
+const { FAKE_AUTH, stubGlobalFetch, jsonResponse } = await import("../fixtures/helpers.mjs")
 
 const CHAT_URL = `${BASE}/v1/chat/completions`
 const MESSAGES_URL = `${BASE}/v1/messages`
 const DISPLAY = "deepseek-v4.1-flash-1214"
-
-// Built by concatenation so the tool-call tag never appears literally in this file.
-const TC_OPEN = "<tool_" + "call>"
-const TC_CLOSE = "</tool_" + "call>"
 
 beforeEach(() => {
   uskeyMock.__reset()
@@ -63,8 +60,8 @@ function requestBody(extra = {}) {
   }
 }
 
-async function post(body, url = CHAT_URL) {
-  const desc = await loaderHook({}, {})(async () => FAKE_AUTH)
+async function post(body, url = CHAT_URL, deps = { chatAvailable: () => true }) {
+  const desc = await loaderHook({}, {}, deps)(async () => FAKE_AUTH)
   assert.equal(desc.baseURL, BASE_V1)
   return desc.fetch(url, {
     method: "POST",
@@ -73,146 +70,120 @@ async function post(body, url = CHAT_URL) {
   })
 }
 
-function replyWithBlocks(blocks) {
-  const content = blocks.map((b) => TC_OPEN + JSON.stringify(b) + TC_CLOSE).join("\n")
+function nativeToolCompletion() {
   return jsonResponse({
-    id: "chatcmpl-bridged",
+    id: "chatcmpl-native-tool",
     object: "chat.completion",
     model: "deepseek-v4-flash-official",
-    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_a",
+              type: "function",
+              function: { name: "read_file", arguments: '{"path":"a.txt"}' },
+            },
+          ],
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
   })
 }
 
-test("direct request drops tools, folds protocol + system into a leading user message and restores calls", async () => {
+test("white account: tools and system pass through natively and native tool_calls come back", async () => {
   const calls = []
   const s = stubGlobalFetch((url, init) => {
     calls.push({ url, init })
-    return replyWithBlocks([{ name: "read_file", arguments: { path: "a.txt" } }])
+    return nativeToolCompletion()
   })
   try {
     const body = requestBody({
       messages: [
         { role: "system", content: "You are Codex." },
         { role: "user", content: "read a.txt" },
-        {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            { id: "old_1", type: "function", function: { name: "read_file", arguments: '{"path":"old.txt"}' } },
-          ],
-        },
-        { role: "tool", tool_call_id: "old_1", content: "old contents" },
-        { role: "user", content: "ping again" },
       ],
     })
-    const res = await post(body)
+    const res = await post(body, CHAT_URL, { chatAvailable: () => true })
     assert.equal(res.status, 200)
-    assert.equal(s.calls.length, 1)
+    assert.equal(calls.length, 1)
     assert.equal(calls[0].url, CHAT_URL)
     const sent = JSON.parse(calls[0].init.body)
-    assert.equal(sent.tools, undefined, "the tools field is removed from the wire request")
-    assert.equal(sent.tool_choice, undefined)
+    assert.deepEqual(sent.tools, [READ, SEARCH, SHELL], "tools are sent natively, not folded into text")
     assert.equal(sent.messages[0].role, "system")
-    assert.equal(sent.messages[0].content, "Hello")
-    const intro = sent.messages[1]
-    assert.equal(intro.role, "user")
-    assert.match(intro.content, /Tools \(text bridge\)/)
-    assert.match(intro.content, /read_file/)
-    assert.match(intro.content, /web_search/)
-    assert.match(intro.content, /run_shell/)
-    assert.match(intro.content, /"path":\{"type":"string"\}/)
-    assert.match(intro.content, /You are Codex\./)
-    assert.ok(sent.messages.some((m) => m.role === "user" && m.content === "read a.txt"))
-    assert.ok(sent.messages.some((m) => typeof m.content === "string" && m.content.includes("<tool_result>old contents</tool_result>")))
-    assert.equal(sent.messages.some((m) => m.role === "assistant" && Array.isArray(m.tool_calls)), false)
-    assert.ok(sent.messages.some((m) => m.role === "assistant" && m.content.includes(TC_OPEN)))
-
+    assert.equal(sent.messages[0].content, "You are Codex.")
+    assert.equal(sent.messages[1].content, "read a.txt")
     const out = await res.json()
     const call = out.choices[0].message.tool_calls[0]
     assert.equal(call.type, "function")
     assert.equal(call.function.name, "read_file")
     assert.deepEqual(JSON.parse(call.function.arguments), { path: "a.txt" })
     assert.equal(out.choices[0].finish_reason, "tool_calls")
-    assert.equal(out.choices[0].message.content, null)
   } finally {
     s.restore()
   }
 })
 
-test("even a single tool is bridged as text (no tools field on the wire)", async () => {
+test("non-white account: the request goes to /v1/messages with the same auth headers and OpenAI body (tools intact)", async () => {
   const calls = []
   const s = stubGlobalFetch((url, init) => {
     calls.push({ url, init })
-    return jsonResponse({ model: "deepseek-v4-flash-official", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })
+    return nativeToolCompletion()
   })
   try {
-    const res = await post(requestBody({ tools: [READ] }))
+    const res = await post(requestBody(), CHAT_URL, { chatAvailable: () => false })
     assert.equal(res.status, 200)
-    const sent = JSON.parse(calls[0].init.body)
-    assert.equal(sent.tools, undefined)
-    assert.equal(sent.messages[0].content, "Hello")
-    assert.match(sent.messages[1].content, /read_file/)
-    const out = await res.json()
-    assert.equal(out.choices[0].message.content, "ok")
-  } finally {
-    s.restore()
-  }
-})
-
-test("direct streaming request restores bridged tool calls from SSE text", async () => {
-  const block = TC_OPEN + JSON.stringify({ name: "read_file", arguments: { path: "a.txt" } }) + TC_CLOSE
-  const framesIn = [
-    { delta: { role: "assistant", content: "" }, finish_reason: null },
-    { delta: { content: "calling tool " }, finish_reason: null },
-    { delta: { content: block.slice(0, 12) }, finish_reason: null },
-    { delta: { content: block.slice(12) }, finish_reason: null },
-    { delta: {}, finish_reason: "stop" },
-  ].map((c) => ({
-    id: "chatcmpl-stream",
-    object: "chat.completion.chunk",
-    created: 1,
-    model: "deepseek-v4-flash-official",
-    choices: [{ index: 0, ...c }],
-  }))
-  const sse = framesIn.map((f) => "data: " + JSON.stringify(f) + "\n\n").join("") + "data: [DONE]\n\n"
-
-  const s = stubGlobalFetch((_url, init) => {
-    const sent = JSON.parse(init.body)
-    assert.equal(sent.stream, true)
-    assert.equal(sent.tools, undefined)
-    assert.equal(sent.messages[0].content, "Hello")
-    return sseResponse([sse.slice(0, 19), sse.slice(19, 151), sse.slice(151)], "text/plain; charset=utf-8")
-  })
-  try {
-    const res = await post(requestBody({ stream: true }))
-    assert.equal(res.status, 200)
-    assert.match(res.headers.get("content-type"), /text\/event-stream/)
-    const text = await res.text()
-    assert.match(text, /\[DONE\]/)
-    const frames = text
-      .split(/\r?\n\r?\n/)
-      .flatMap((block) =>
-        block
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).replace(/^ /, ""))
-          .filter((data) => data && data !== "[DONE]")
-          .map((data) => JSON.parse(data)),
-      )
-    const content = frames.map((f) => f.choices?.[0]?.delta?.content ?? "").join("")
-    assert.equal(content, "calling tool")
-    const calls = frames.flatMap((f) => f.choices?.[0]?.delta?.tool_calls ?? [])
     assert.equal(calls.length, 1)
-    assert.equal(calls[0].function.name, "read_file")
-    assert.deepEqual(JSON.parse(calls[0].function.arguments), { path: "a.txt" })
-    const finish = frames.find((f) => f.choices?.[0]?.finish_reason)
-    assert.equal(finish.choices[0].finish_reason, "tool_calls")
+    assert.equal(calls[0].url, MESSAGES_URL, "non-chat accounts use the /v1/messages fallback endpoint")
+    const sent = JSON.parse(calls[0].init.body)
+    assert.deepEqual(sent.tools, [READ, SEARCH, SHELL])
+    assert.equal(sent.stream, false)
+    const headers = calls[0].init.headers
+    assert.equal(headers["Ual-Access-Login-Type"], "6")
+    assert.ok(headers["Ual-Access-Openid"], "OAuth identity headers are kept")
+    assert.ok(headers["Ual-Access-MarvisExt"], "MarvisExt is kept")
+    const out = await res.json()
+    assert.equal(out.choices[0].message.tool_calls[0].function.name, "read_file")
   } finally {
     s.restore()
   }
 })
 
-test("legacy /v1/messages bridge is untouched by the text bridge", async () => {
+test("trimTooBigMessages drops the oldest history and never starts with a tool result", () => {
+  const big = "x".repeat(40_000)
+  const body = {
+    model: "deepseek-v4-flash-official",
+    messages: [
+      { role: "system", content: "sys" },
+      { role: "user", content: big },
+      { role: "assistant", content: big },
+      { role: "tool", tool_call_id: "t1", content: "tool out" },
+      { role: "user", content: "latest" },
+    ],
+  }
+  const trimmed = trimTooBigMessages(body, 60_000)
+  assert.ok(trimmed, "a large body is trimmed")
+  assert.equal(trimmed.json.messages[0].role, "system")
+  assert.equal(trimmed.json.messages[trimmed.json.messages.length - 1].content, "latest")
+  assert.notEqual(trimmed.json.messages[1].role, "tool")
+  assert.ok(trimmed.after <= trimmed.before)
+  assert.equal(trimTooBigMessages({ messages: [{ role: "user", content: "small" }] }, 60_000), null)
+})
+
+test("withReducedOutputBudget halves max_tokens (capped) and returns null when nothing can be lowered", () => {
+  const lowered = withReducedOutputBudget({ model: "m", max_tokens: 20000 })
+  assert.equal(lowered.max_tokens, 8192)
+  const halved = withReducedOutputBudget({ model: "m", max_completion_tokens: 4096 })
+  assert.equal(halved.max_completion_tokens, 2048)
+  assert.equal(withReducedOutputBudget({ model: "m", max_tokens: 512 }), null)
+  assert.equal(withReducedOutputBudget({ model: "m" }), null)
+})
+
+test("legacy /v1/messages bridge is untouched by the endpoint routing", async () => {
   process.env.MARVIS_LEGACY_MESSAGES_BRIDGE = "1"
   const calls = []
   const s = stubGlobalFetch((url, init) => {
@@ -228,14 +199,17 @@ test("legacy /v1/messages bridge is untouched by the text bridge", async () => {
     })
   })
   try {
-    const body = requestBody({
-      tools: [],
-      messages: [
-        { role: "system", content: "You are Codex." },
-        { role: "user", content: "hi" },
-      ],
-    })
-    const res = await post(body)
+    const res = await post(
+      requestBody({
+        tools: [],
+        messages: [
+          { role: "system", content: "You are Codex." },
+          { role: "user", content: "hi" },
+        ],
+      }),
+      CHAT_URL,
+      { chatAvailable: () => true },
+    )
     assert.equal(res.status, 200)
     assert.equal(calls.length, 1)
     assert.equal(calls[0].url, MESSAGES_URL)
